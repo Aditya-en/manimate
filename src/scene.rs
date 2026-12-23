@@ -10,7 +10,7 @@ use crate::object::{AnyId, Group, Id, ObjectState, RedrawFn, Shape, Style};
 use crate::output::{Mp4Writer, write_png};
 #[cfg(feature = "three")]
 use crate::three::{Camera3D, Mesh3D, Mesh3DState, Object3D, ThreeDState};
-use crate::{Color, Error, Frame, Renderer, Result};
+use crate::{Color, Error, Frame, RenderStats, Renderer, Result};
 
 /// Scene dimensions and frame settings.
 #[derive(Clone, Debug, PartialEq)]
@@ -332,7 +332,7 @@ impl Scene {
     }
 
     fn base_state(&self) -> SceneState {
-        let mut state = SceneState::new(
+        let state = SceneState::new(
             self.objects.clone(),
             self.trackers.clone(),
             Camera {
@@ -341,9 +341,11 @@ impl Scene {
             },
         );
         #[cfg(feature = "three")]
-        {
+        let state = {
+            let mut state = state;
             state.three = self.three.clone();
-        }
+            state
+        };
         state
     }
 
@@ -404,14 +406,32 @@ impl Scene {
 
     /// Renders the scene's final frame to a PNG file.
     pub fn render_to_png(&self, path: impl AsRef<Path>) -> Result<()> {
+        self.render_to_png_with_stats(path).map(|_| ())
+    }
+
+    /// Renders the scene's final frame to PNG and returns timing totals.
+    pub fn render_to_png_with_stats(&self, path: impl AsRef<Path>) -> Result<RenderStats> {
         let path = path.as_ref();
         ensure_parent_dir(path)?;
-        let frame = self.render_frame()?;
-        write_png(path, &frame)
+        let start = std::time::Instant::now();
+        let renderer = Renderer::new(&self.config)?;
+        let (frame, mut stats) = renderer.render_at_with_stats(self, self.duration())?;
+        write_png(path, &frame)?;
+        stats.wall_ms = start.elapsed().as_secs_f64() * 1000.0;
+        Ok(stats)
     }
 
     /// Renders `duration` seconds of animation to an MP4 file.
     pub fn render_to_mp4(&self, path: impl AsRef<Path>, duration: f32) -> Result<()> {
+        self.render_to_mp4_with_stats(path, duration).map(|_| ())
+    }
+
+    /// Renders `duration` seconds to MP4 and returns timing totals.
+    pub fn render_to_mp4_with_stats(
+        &self,
+        path: impl AsRef<Path>,
+        duration: f32,
+    ) -> Result<RenderStats> {
         if !(duration > 0.0 && duration.is_finite()) {
             return Err(Error::InvalidInput(
                 "duration must be a positive finite number".into(),
@@ -422,31 +442,31 @@ impl Scene {
         }
         let path = path.as_ref();
         ensure_parent_dir(path)?;
+        let start = std::time::Instant::now();
         let renderer = Renderer::new(&self.config)?;
         let frame_count = ((duration * self.config.fps as f32).round() as usize).max(1);
         let mut writer =
             Mp4Writer::new(path, self.config.width, self.config.height, self.config.fps)?;
-        for frame_index in 0..frame_count {
-            let time = frame_index as f32 / self.config.fps as f32;
-            let frame = renderer.render_at(self, time)?;
-            writer.write_frame(&frame.rgba)?;
-        }
-        writer.finish()
+        let mut stats =
+            crate::render::render_parallel(&renderer, self, &self.config, frame_count, |frame| {
+                writer.write_frame(&frame.rgba)
+            })?;
+        let finish_start = std::time::Instant::now();
+        writer.finish()?;
+        stats.add_encode(finish_start.elapsed());
+        stats.wall_ms = start.elapsed().as_secs_f64() * 1000.0;
+        Ok(stats)
     }
 
     /// Parses command-line arguments and renders the scene.
     ///
-    /// Use `--png <PATH>` and/or `--mp4 <PATH>` to choose outputs. Without
-    /// either flag, an MP4 is written next to the executable's current name.
+    /// Use `--png <PATH>` and/or `--mp4 <PATH>` to choose outputs, or
+    /// `--preview` to open the interactive preview window. Without an output
+    /// flag, an MP4 is written next to the executable's current name.
     /// `--duration` defaults to the scene's timeline duration, or 1 second if
-    /// the scene is static.
+    /// the scene is static. `--stats` prints timing totals per output.
     pub fn run(&self) -> Result<()> {
         let cli = Cli::parse();
-        let mut rendered = false;
-        if let Some(path) = cli.png {
-            self.render_to_png(&path)?;
-            rendered = true;
-        }
         let duration = cli.duration.unwrap_or({
             if self.timeline_duration > 0.0 {
                 self.timeline_duration
@@ -454,13 +474,46 @@ impl Scene {
                 1.0
             }
         });
-        if let Some(path) = cli.mp4 {
-            self.render_to_mp4(&path, duration)?;
+        let mut rendered = false;
+        if cli.preview {
+            #[cfg(feature = "preview")]
+            {
+                crate::output::preview::run_preview(self, cli.stats)?;
+                rendered = true;
+            }
+            #[cfg(not(feature = "preview"))]
+            {
+                return Err(Error::InvalidInput(
+                    "preview support requires the `preview` feature".into(),
+                ));
+            }
+        }
+        if let Some(path) = &cli.png {
+            if cli.stats {
+                let stats = self.render_to_png_with_stats(path)?;
+                println!("PNG {}:\n{}", path.display(), stats.summary());
+            } else {
+                self.render_to_png(path)?;
+            }
+            rendered = true;
+        }
+        if let Some(path) = &cli.mp4 {
+            if cli.stats {
+                let stats = self.render_to_mp4_with_stats(path, duration)?;
+                println!("MP4 {}:\n{}", path.display(), stats.summary());
+            } else {
+                self.render_to_mp4(path, duration)?;
+            }
             rendered = true;
         }
         if !rendered {
             let path = default_mp4_path();
-            self.render_to_mp4(&path, duration)?;
+            if cli.stats {
+                let stats = self.render_to_mp4_with_stats(&path, duration)?;
+                println!("MP4 {}:\n{}", path.display(), stats.summary());
+            } else {
+                self.render_to_mp4(&path, duration)?;
+            }
         }
         Ok(())
     }
@@ -478,6 +531,12 @@ struct Cli {
     /// MP4 duration in seconds; defaults to the timeline duration.
     #[arg(long)]
     duration: Option<f32>,
+    /// Open the interactive preview window.
+    #[arg(long)]
+    preview: bool,
+    /// Print evaluate, tessellate, GPU readback and encoding timings.
+    #[arg(long)]
+    stats: bool,
 }
 
 fn default_mp4_path() -> PathBuf {

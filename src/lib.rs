@@ -29,7 +29,7 @@ pub use object::{
     AnyId, Arc, Area, Arrow, Circle, Code, Color, Group, Id, Line, Math, ObjectState, Plot,
     Polygon, Redraw, Shape, Square, Style, Text,
 };
-pub use render::{Frame, Renderer};
+pub use render::{Frame, RenderStats, Renderer};
 pub use scene::{Camera, Config, MovingCameraScene, Scene, SceneState};
 #[cfg(feature = "text")]
 pub use text::{code, math, text};
@@ -106,11 +106,11 @@ pub mod prelude {
         CameraAnimation, Circle, Color, Config, Create, DOWN, Eased, Easing, Error, FadeIn,
         FadeOut, Frame, GRAY, GREEN, Group, Id, Indicate, LEFT, Line, MovingCameraScene,
         NumberPlane, ORANGE, ORIGIN, ObjectState, PURPLE, Plot, Polygon, RED, RIGHT, Redraw,
-        Renderer, Result, Rotate, Scene, SceneState, Seq, SetValue, Shape, Square, Stagger, Style,
-        TRANSPARENT, Timed, TrackerValues, Transform, TransformMatchingTex, UP, ValueTracker,
-        WHITE, Write, YELLOW, all, always_redraw, arc, area, arrow, camera_to, circle, create,
-        ease_in, ease_in_out, ease_out, fade_in, fade_out, indicate, line, linear, pan_to, plot,
-        polygon, rotate, seq, set_value, smooth, square, stagger, transform,
+        RenderStats, Renderer, Result, Rotate, Scene, SceneState, Seq, SetValue, Shape, Square,
+        Stagger, Style, TRANSPARENT, Timed, TrackerValues, Transform, TransformMatchingTex, UP,
+        ValueTracker, WHITE, Write, YELLOW, all, always_redraw, arc, area, arrow, camera_to,
+        circle, create, ease_in, ease_in_out, ease_out, fade_in, fade_out, indicate, line, linear,
+        pan_to, plot, polygon, rotate, seq, set_value, smooth, square, stagger, transform,
         transform_matching_tex, write, zoom_to,
     };
     #[cfg(feature = "three")]

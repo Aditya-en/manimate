@@ -1,14 +1,9 @@
-use glam::{Affine2, Vec2};
-use kurbo::{BezPath, PathEl};
-use lyon::path::Path;
-use lyon::tessellation::{
-    BuffersBuilder, FillOptions, FillTessellator, FillVertex, StrokeOptions, StrokeTessellator,
-    StrokeVertex, VertexBuffers,
-};
-
 use crate::Result;
-use crate::object::Style;
+use crate::object::{Color, Style};
+use crate::render::cache::{self, MeshPart};
 use crate::scene::SceneState;
+use glam::{Affine2, Vec2};
+use kurbo::BezPath;
 
 /// A colored triangle-list vertex in world coordinates.
 #[repr(C)]
@@ -113,99 +108,80 @@ fn tessellate_geometry(
     opacity: f32,
     mesh: &mut Mesh,
 ) -> Result<()> {
-    let path = to_lyon_path(geometry, transform);
-    let mut buffers = VertexBuffers::new();
-    tessellate_fill(&path, style, opacity, &mut buffers)?;
-    tessellate_stroke(&path, style, transform, opacity, &mut buffers)?;
-
-    let base = mesh.vertices.len() as u32;
-    mesh.vertices.extend(buffers.vertices);
-    mesh.indices
-        .extend(buffers.indices.into_iter().map(|index| index + base));
+    let has_fill = style.fill.is_some();
+    let has_stroke = style.stroke.is_some() && style.stroke_width > 0.0;
+    let key = cache::key(geometry, has_fill, has_stroke, style.stroke_width);
+    let template = cache::template(geometry, key)?;
+    if let Some(color) = style.fill
+        && let Some(part) = &template.fill
+    {
+        append_part(mesh, part, transform, color, opacity);
+    }
+    if let Some(color) = style.stroke
+        && let Some(part) = &template.stroke
+    {
+        append_part(mesh, part, transform, color, opacity);
+    }
     Ok(())
 }
 
-fn tessellate_fill(
-    path: &Path,
-    style: Style,
-    opacity: f32,
-    buffers: &mut VertexBuffers<Vertex, u32>,
-) -> Result<()> {
-    let Some(color) = style.fill else {
-        return Ok(());
-    };
+fn append_part(mesh: &mut Mesh, part: &MeshPart, transform: Affine2, color: Color, opacity: f32) {
     let alpha = color.a * opacity;
     if alpha <= 0.0 {
-        return Ok(());
+        return;
     }
-    let mut builder = BuffersBuilder::new(buffers, |vertex: FillVertex| Vertex {
-        position: [vertex.position().x, vertex.position().y],
-        color: [color.r, color.g, color.b, alpha],
-    });
-    FillTessellator::new().tessellate_path(path, &FillOptions::default(), &mut builder)?;
-    Ok(())
+    let base = mesh.vertices.len() as u32;
+    mesh.vertices.reserve(part.vertices.len());
+    for vertex in &part.vertices {
+        let position =
+            transform.transform_point2(Vec2::new(vertex.position[0], vertex.position[1]));
+        mesh.vertices.push(Vertex {
+            position: [position.x, position.y],
+            color: [color.r, color.g, color.b, alpha],
+        });
+    }
+    mesh.indices
+        .extend(part.indices.iter().map(|index| index + base));
 }
 
-fn tessellate_stroke(
-    path: &Path,
-    style: Style,
-    transform: Affine2,
-    opacity: f32,
-    buffers: &mut VertexBuffers<Vertex, u32>,
-) -> Result<()> {
-    let Some(color) = style.stroke else {
-        return Ok(());
-    };
-    let scale = transform.matrix2.determinant().abs().sqrt();
-    let width = style.stroke_width * scale;
-    let alpha = color.a * opacity;
-    if width <= 0.0 || alpha <= 0.0 {
-        return Ok(());
-    }
-    let mut builder = BuffersBuilder::new(buffers, |vertex: StrokeVertex| Vertex {
-        position: [vertex.position().x, vertex.position().y],
-        color: [color.r, color.g, color.b, alpha],
-    });
-    let options = StrokeOptions::default()
-        .with_line_width(width)
-        .with_tolerance(0.001);
-    StrokeTessellator::new().tessellate_path(path, &options, &mut builder)?;
-    Ok(())
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kurbo::BezPath;
 
-fn to_lyon_path(path: &BezPath, transform: Affine2) -> Path {
-    let apply = |p: kurbo::Point| {
-        let v = transform.transform_point2(Vec2::new(p.x as f32, p.y as f32));
-        lyon::math::point(v.x, v.y)
-    };
-    let mut builder = Path::builder();
-    let mut open = false;
-    for element in path.iter() {
-        match element {
-            PathEl::MoveTo(p) => {
-                if open {
-                    builder.end(false);
-                }
-                builder.begin(apply(p));
-                open = true;
-            }
-            PathEl::LineTo(p) => {
-                builder.line_to(apply(p));
-            }
-            PathEl::QuadTo(ctrl, p) => {
-                builder.quadratic_bezier_to(apply(ctrl), apply(p));
-            }
-            PathEl::CurveTo(ctrl1, ctrl2, p) => {
-                builder.cubic_bezier_to(apply(ctrl1), apply(ctrl2), apply(p));
-            }
-            PathEl::ClosePath => {
-                builder.close();
-                open = false;
-            }
-        }
+    #[test]
+    fn cache_reuses_tessellation_across_color_and_transform() -> Result<()> {
+        let mut geometry = BezPath::new();
+        geometry.move_to((-3.123, -1.271));
+        geometry.curve_to((-2.53, 0.41), (-0.9, 2.31), (1.7, 0.77));
+        geometry.close_path();
+        let fill_vertices = {
+            let template = cache::template(&geometry, cache::key(&geometry, true, false, 0.0))?;
+            template.fill.as_ref().map_or(0, |part| part.vertices.len())
+        };
+        let mut mesh = Mesh::new();
+        let before = cache::stats();
+        let red = Style {
+            fill: Some(Color::RED),
+            stroke: None,
+            ..Style::default()
+        };
+        tessellate_geometry(&geometry, red, Affine2::IDENTITY, 1.0, &mut mesh)?;
+        let after_first = cache::stats();
+        assert_eq!(after_first.0, before.0);
+        assert_eq!(after_first.1, before.1 + 1);
+
+        let blue = Style {
+            fill: Some(Color::BLUE),
+            stroke: None,
+            ..Style::default()
+        };
+        let transform = Affine2::from_translation(Vec2::new(1.5, -2.0));
+        tessellate_geometry(&geometry, blue, transform, 0.5, &mut mesh)?;
+        let after_second = cache::stats();
+        assert_eq!(after_second.1, after_first.1);
+        assert_eq!(after_second.0, after_first.0 + 1);
+        assert_eq!(mesh.vertices.len(), fill_vertices * 2);
+        Ok(())
     }
-    if open {
-        builder.end(false);
-    }
-    builder.build()
 }

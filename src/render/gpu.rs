@@ -12,6 +12,7 @@ pub(crate) fn create_pipeline(
     layout: &wgpu::PipelineLayout,
     vertex_layout: wgpu::VertexBufferLayout<'static>,
     label: &'static str,
+    format: wgpu::TextureFormat,
     depth_stencil: Option<wgpu::DepthStencilState>,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -35,7 +36,7 @@ pub(crate) fn create_pipeline(
             entry_point: Some("fs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: TEXTURE_FORMAT,
+                format,
                 blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],

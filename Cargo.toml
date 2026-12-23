@@ -17,6 +17,7 @@ kurbo = "0.13.2"
 lyon = "1.0.19"
 png = "0.18.1"
 pollster = "1.0.3"
+rayon = "1.11.0"
 thiserror = "2.0.24"
 wgpu = "31.0.1"
 typst = { version = "0.15.1", optional = true }

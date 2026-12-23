@@ -1,6 +1,6 @@
 use std::sync::mpsc;
 
-use crate::render::camera::Camera2d;
+use crate::render::frame::{PreparedFrame, prepare_frame};
 #[cfg(feature = "three")]
 use crate::render::gpu::create_vertex_buffer_3d;
 use crate::render::gpu::{
@@ -8,10 +8,11 @@ use crate::render::gpu::{
     create_index_buffer, create_pipeline, create_uniform_buffer, create_vertex_buffer,
     request_adapter,
 };
-use crate::render::tess::{Vertex, tessellate_state};
-use crate::{Config, Error, Frame, Result, Scene};
+use crate::render::tess::Vertex;
+use crate::{Config, Error, Frame, RenderStats, Result, Scene};
 
 const MAP_ALIGNMENT: u32 = 256;
+#[cfg(feature = "three")]
 const LIGHT_DIRECTION: [f32; 4] = [0.5, -0.5, 0.8, 0.0];
 
 /// Offscreen GPU renderer for 2D scenes and optional 3D layers.
@@ -43,17 +44,7 @@ pub struct Renderer {
 impl Renderer {
     /// Creates a renderer for the given configuration.
     pub fn new(config: &Config) -> Result<Self> {
-        if config.width == 0 || config.height == 0 {
-            return Err(Error::InvalidInput(
-                "width and height must be greater than zero".into(),
-            ));
-        }
-        if !(config.frame_height > 0.0 && config.frame_height.is_finite()) {
-            return Err(Error::InvalidInput(
-                "frame_height must be a positive finite number".into(),
-            ));
-        }
-
+        validate_config(config)?;
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = request_adapter(&instance)?;
         let (device, queue) =
@@ -61,7 +52,78 @@ impl Renderer {
                 label: Some("manimate device"),
                 ..Default::default()
             }))?;
+        Self::build(device, queue, config, TEXTURE_FORMAT)
+    }
 
+    #[cfg(feature = "preview")]
+    /// Creates a renderer targeting a specific color format (used by preview).
+    pub(crate) fn new_for_surface(
+        config: &Config,
+        instance: &wgpu::Instance,
+        surface: &wgpu::Surface<'_>,
+    ) -> Result<(Self, wgpu::SurfaceConfiguration)> {
+        validate_config(config)?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(surface),
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .or_else(|_| {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: Some(surface),
+                force_fallback_adapter: true,
+                apply_limit_buckets: false,
+            }))
+        })?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("manimate preview device"),
+                ..Default::default()
+            }))?;
+        let capabilities = surface.get_capabilities(&adapter);
+        let Some(format) = capabilities
+            .formats
+            .iter()
+            .copied()
+            .find(|format| {
+                matches!(
+                    format,
+                    wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb
+                )
+            })
+            .or_else(|| capabilities.formats.first().copied())
+        else {
+            return Err(Error::InvalidInput(
+                "surface reported no supported formats".into(),
+            ));
+        };
+        let surface_config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            width: config.width,
+            height: config.height,
+            present_mode: wgpu::PresentMode::AutoVsync,
+            alpha_mode: capabilities
+                .alpha_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::CompositeAlphaMode::Opaque),
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+        let renderer = Self::build(device, queue, config, format)?;
+        Ok((renderer, surface_config))
+    }
+
+    fn build(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        config: &Config,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self> {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("manimate shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
@@ -97,6 +159,7 @@ impl Renderer {
             &pipeline_layout,
             Vertex::layout(),
             "manimate 2d pipeline",
+            format,
             two_d_depth,
         );
 
@@ -126,6 +189,7 @@ impl Renderer {
                 &pipeline_layout,
                 crate::render::three::Vertex3D::layout(),
                 "manimate 3d pipeline",
+                format,
                 depth,
             );
             (pipeline, bind_group, buffer)
@@ -142,7 +206,7 @@ impl Renderer {
             mip_level_count: 1,
             sample_count: SAMPLE_COUNT,
             dimension: wgpu::TextureDimension::D2,
-            format: TEXTURE_FORMAT,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
             texture_binding_view_dimension: None,
@@ -154,7 +218,7 @@ impl Renderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: TEXTURE_FORMAT,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
@@ -224,25 +288,84 @@ impl Renderer {
                 "renderer and scene dimensions do not match".into(),
             ));
         }
+        let prepared = prepare_frame(scene, &self.config, time)?;
+        self.submit_prepared(&prepared).map(|(frame, _)| frame)
+    }
 
-        let state = scene.evaluate(time);
-        let mesh = tessellate_state(&state)?;
-        let camera_state = state.camera();
-        let frame_height = camera_state.frame_height;
-        let frame_width = frame_height * self.config.width as f32 / self.config.height as f32;
-        let camera = Camera2d::centered(camera_state.center, frame_width, frame_height);
-        let matrix = camera.view_proj().to_cols_array();
-        self.queue
-            .write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&matrix));
+    /// Renders a scene at `time` and returns both pixels and timing totals.
+    pub fn render_at_with_stats(&self, scene: &Scene, time: f32) -> Result<(Frame, RenderStats)> {
+        if scene.config().width != self.config.width || scene.config().height != self.config.height
+        {
+            return Err(Error::InvalidInput(
+                "renderer and scene dimensions do not match".into(),
+            ));
+        }
+        let wall_start = std::time::Instant::now();
+        let prepared = prepare_frame(scene, &self.config, time)?;
+        let (frame, gpu_time) = self.submit_prepared(&prepared)?;
+        let mut stats = RenderStats {
+            frames: 1,
+            ..RenderStats::default()
+        };
+        stats.add_evaluate(prepared.evaluate_time);
+        stats.add_tessellate(prepared.tessellate_time);
+        stats.add_gpu(gpu_time);
+        stats.wall_ms = wall_start.elapsed().as_secs_f64() * 1000.0;
+        Ok((frame, stats))
+    }
 
-        #[cfg(feature = "three")]
-        let three_mesh = crate::render::three::tessellate_three(&state);
+    /// Uploads a prepared frame to the GPU and reads the pixels back.
+    pub(crate) fn submit_prepared(
+        &self,
+        prepared: &PreparedFrame,
+    ) -> Result<(Frame, std::time::Duration)> {
+        let command = self.build_command(prepared, &self.resolve_view, true);
+        let gpu_start = std::time::Instant::now();
+        self.queue.submit(Some(command));
+        let frame = self.read_back()?;
+        Ok((frame, gpu_start.elapsed()))
+    }
+
+    #[cfg(feature = "preview")]
+    /// Configures a preview surface to match this renderer's device and format.
+    pub(crate) fn configure_surface(
+        &self,
+        surface: &wgpu::Surface<'_>,
+        config: &wgpu::SurfaceConfiguration,
+    ) {
+        surface.configure(&self.device, config);
+    }
+
+    #[cfg(feature = "preview")]
+    /// Presents a rendered surface texture to the window.
+    pub(crate) fn present(&self, frame: wgpu::SurfaceTexture) {
+        self.queue.present(frame);
+    }
+
+    #[cfg(feature = "preview")]
+    /// Draws a prepared frame directly into a window surface texture view.
+    pub(crate) fn render_to_surface(&self, prepared: &PreparedFrame, target: &wgpu::TextureView) {
+        let command = self.build_command(prepared, target, false);
+        self.queue.submit(Some(command));
+    }
+
+    fn build_command(
+        &self,
+        prepared: &PreparedFrame,
+        resolve_view: &wgpu::TextureView,
+        copy_to_readback: bool,
+    ) -> wgpu::CommandBuffer {
+        let mesh = &prepared.mesh;
+        self.queue.write_buffer(
+            &self.uniform_buffer,
+            0,
+            bytemuck::cast_slice(&prepared.matrix_2d),
+        );
+
         #[cfg(feature = "three")]
         {
-            let aspect = self.config.width as f32 / self.config.height as f32;
-            let matrix = state.camera3d().view_proj(aspect).to_cols_array();
             let mut data = [0.0_f32; 20];
-            data[..16].copy_from_slice(&matrix);
+            data[..16].copy_from_slice(&prepared.matrix_3d);
             data[16..20].copy_from_slice(&LIGHT_DIRECTION);
             self.queue
                 .write_buffer(&self.three_uniform_buffer, 0, bytemuck::cast_slice(&data));
@@ -250,6 +373,8 @@ impl Renderer {
 
         let vertex_buffer = create_vertex_buffer(&self.device, &mesh.vertices);
         let index_buffer = create_index_buffer(&self.device, &mesh.indices);
+        #[cfg(feature = "three")]
+        let three_mesh = &prepared.three_mesh;
         #[cfg(feature = "three")]
         let three_vertex_buffer = create_vertex_buffer_3d(&self.device, &three_mesh.vertices);
         #[cfg(feature = "three")]
@@ -271,7 +396,7 @@ impl Renderer {
             let attachment = wgpu::RenderPassColorAttachment {
                 view: &self.msaa_view,
                 depth_slice: None,
-                resolve_target: Some(&self.resolve_view),
+                resolve_target: Some(resolve_view),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(clear),
                     store: wgpu::StoreOp::Discard,
@@ -315,30 +440,31 @@ impl Renderer {
             }
         }
 
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.resolve_texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &self.readback_buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(self.padded_bytes_per_row),
-                    rows_per_image: Some(self.config.height),
+        if copy_to_readback {
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.resolve_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
                 },
-            },
-            wgpu::Extent3d {
-                width: self.config.width,
-                height: self.config.height,
-                depth_or_array_layers: 1,
-            },
-        );
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &self.readback_buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(self.padded_bytes_per_row),
+                        rows_per_image: Some(self.config.height),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: self.config.width,
+                    height: self.config.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
 
-        self.queue.submit(Some(encoder.finish()));
-        self.read_back()
+        encoder.finish()
     }
 
     fn read_back(&self) -> Result<Frame> {
@@ -363,13 +489,16 @@ impl Renderer {
             .map_err(|_| Error::Readback)?;
         let row_bytes = self.config.width as usize * 4;
         let padded_row_bytes = self.padded_bytes_per_row as usize;
-        let mut rgba = vec![0u8; row_bytes * self.config.height as usize];
-        for row in 0..self.config.height as usize {
-            let source_start = row * padded_row_bytes;
-            let destination_start = row * row_bytes;
-            rgba[destination_start..destination_start + row_bytes]
-                .copy_from_slice(&mapped[source_start..source_start + row_bytes]);
-        }
+        let rgba = if padded_row_bytes == row_bytes {
+            mapped.to_vec()
+        } else {
+            let mut rgba = Vec::with_capacity(row_bytes * self.config.height as usize);
+            for row in 0..self.config.height as usize {
+                let source_start = row * padded_row_bytes;
+                rgba.extend_from_slice(&mapped[source_start..source_start + row_bytes]);
+            }
+            rgba
+        };
         drop(mapped);
         self.readback_buffer.unmap();
 
@@ -379,4 +508,18 @@ impl Renderer {
             rgba,
         })
     }
+}
+
+fn validate_config(config: &Config) -> Result<()> {
+    if config.width == 0 || config.height == 0 {
+        return Err(Error::InvalidInput(
+            "width and height must be greater than zero".into(),
+        ));
+    }
+    if !(config.frame_height > 0.0 && config.frame_height.is_finite()) {
+        return Err(Error::InvalidInput(
+            "frame_height must be a positive finite number".into(),
+        ));
+    }
+    Ok(())
 }

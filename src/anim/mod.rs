@@ -18,7 +18,7 @@ pub use transform::{
 use crate::scene::SceneState;
 
 /// An animation that maps a scene's starting state and progress to a new state.
-pub trait Animation {
+pub trait Animation: Send + Sync {
     /// Returns the animation's duration in seconds.
     fn duration(&self) -> f32;
     /// Applies the animation to `state` at `progress` within `0..=1`.
