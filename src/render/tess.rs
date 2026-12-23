@@ -7,8 +7,8 @@ use lyon::tessellation::{
 };
 
 use crate::Result;
-use crate::object::{Object, Style};
-use crate::scene::Scene;
+use crate::object::Style;
+use crate::scene::SceneState;
 
 /// A colored triangle-list vertex in world coordinates.
 #[repr(C)]
@@ -46,26 +46,64 @@ impl Mesh {
     }
 }
 
-/// Tessellates all visible objects in a scene in painter's order.
-pub(crate) fn tessellate_scene(scene: &Scene) -> Result<Mesh> {
-    let mut order: Vec<(usize, &Object)> = scene.objects().iter().enumerate().collect();
-    order.sort_by_key(|(index, object)| (object.style.z_index, *index));
+/// Tessellates all visible objects in a scene state in painter's order.
+pub(crate) fn tessellate_state(state: &SceneState) -> Result<Mesh> {
+    let count = state.objects.len();
+    let mut is_child = vec![false; count];
+    for object in &state.objects {
+        for &child in &object.children {
+            if let Some(flag) = is_child.get_mut(child) {
+                *flag = true;
+            }
+        }
+    }
+    let mut roots: Vec<usize> = (0..count)
+        .filter(|&index| !is_child.get(index).copied().unwrap_or(false))
+        .collect();
+    roots.sort_by_key(|&index| (state.objects[index].style.z_index, index));
 
     let mut mesh = Mesh::new();
-    for (_, object) in order {
-        tessellate_object(object, &mut mesh)?;
+    for index in roots {
+        tessellate_node(state, index, Affine2::IDENTITY, 1.0, &mut mesh)?;
     }
     Ok(mesh)
 }
 
-fn tessellate_object(object: &Object, mesh: &mut Mesh) -> Result<()> {
-    if object.style.opacity <= 0.0 {
+fn tessellate_node(
+    state: &SceneState,
+    index: usize,
+    parent_transform: Affine2,
+    parent_opacity: f32,
+    mesh: &mut Mesh,
+) -> Result<()> {
+    let Some(object) = state.object_at(index) else {
+        return Ok(());
+    };
+    let opacity = parent_opacity * object.style.opacity;
+    if opacity <= 0.0 {
         return Ok(());
     }
-    let path = to_lyon_path(&object.geometry, object.transform);
+    let transform = parent_transform * object.transform;
+    if object.geometry.iter().next().is_some() {
+        tessellate_geometry(&object.geometry, object.style, transform, opacity, mesh)?;
+    }
+    for &child in &object.children {
+        tessellate_node(state, child, transform, opacity, mesh)?;
+    }
+    Ok(())
+}
+
+fn tessellate_geometry(
+    geometry: &BezPath,
+    style: Style,
+    transform: Affine2,
+    opacity: f32,
+    mesh: &mut Mesh,
+) -> Result<()> {
+    let path = to_lyon_path(geometry, transform);
     let mut buffers = VertexBuffers::new();
-    tessellate_fill(&path, object.style, &mut buffers)?;
-    tessellate_stroke(&path, object.style, object.transform, &mut buffers)?;
+    tessellate_fill(&path, style, opacity, &mut buffers)?;
+    tessellate_stroke(&path, style, transform, opacity, &mut buffers)?;
 
     let base = mesh.vertices.len() as u32;
     mesh.vertices.extend(buffers.vertices);
@@ -77,12 +115,13 @@ fn tessellate_object(object: &Object, mesh: &mut Mesh) -> Result<()> {
 fn tessellate_fill(
     path: &Path,
     style: Style,
+    opacity: f32,
     buffers: &mut VertexBuffers<Vertex, u32>,
 ) -> Result<()> {
     let Some(color) = style.fill else {
         return Ok(());
     };
-    let alpha = color.a * style.opacity;
+    let alpha = color.a * opacity;
     if alpha <= 0.0 {
         return Ok(());
     }
@@ -98,6 +137,7 @@ fn tessellate_stroke(
     path: &Path,
     style: Style,
     transform: Affine2,
+    opacity: f32,
     buffers: &mut VertexBuffers<Vertex, u32>,
 ) -> Result<()> {
     let Some(color) = style.stroke else {
@@ -105,7 +145,7 @@ fn tessellate_stroke(
     };
     let scale = transform.matrix2.determinant().abs().sqrt();
     let width = style.stroke_width * scale;
-    let alpha = color.a * style.opacity;
+    let alpha = color.a * opacity;
     if width <= 0.0 || alpha <= 0.0 {
         return Ok(());
     }

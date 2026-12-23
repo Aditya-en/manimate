@@ -4,6 +4,8 @@ use std::marker::PhantomData;
 use glam::Affine2;
 use kurbo::BezPath;
 
+use crate::layout::PendingLayout;
+
 /// An RGBA color with components in the range 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Color {
@@ -124,6 +126,18 @@ impl<T> fmt::Debug for Id<T> {
     }
 }
 
+/// A type-erased copiable handle to a scene object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnyId {
+    pub(crate) index: usize,
+}
+
+impl<T> From<Id<T>> for AnyId {
+    fn from(id: Id<T>) -> Self {
+        Self { index: id.index }
+    }
+}
+
 /// Marker type for circles.
 #[derive(Clone, Copy, Debug)]
 pub struct Circle;
@@ -142,13 +156,46 @@ pub struct Polygon;
 /// Marker type for arcs.
 #[derive(Clone, Copy, Debug)]
 pub struct Arc;
+/// Marker type for groups.
+#[derive(Clone, Copy, Debug)]
+pub struct Group;
 
-/// A vector shape before it is added to a scene.
+/// The state of one object: its geometry, style and local transform.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectState {
+    /// Path geometry in object-local coordinates.
+    pub geometry: BezPath,
+    /// Fill, stroke and opacity settings.
+    pub style: Style,
+    /// Local affine transform.
+    pub transform: Affine2,
+    pub(crate) children: Vec<usize>,
+}
+
+impl ObjectState {
+    pub(crate) fn new(
+        geometry: BezPath,
+        style: Style,
+        transform: Affine2,
+        children: Vec<usize>,
+    ) -> Self {
+        Self {
+            geometry,
+            style,
+            transform,
+            children,
+        }
+    }
+}
+
+/// A vector shape or group before it is added to a scene.
 #[derive(Clone, Debug)]
 pub struct Shape<T> {
     pub(crate) geometry: BezPath,
     pub(crate) style: Style,
     pub(crate) transform: Affine2,
+    pub(crate) children: Vec<usize>,
+    pub(crate) layout: Option<PendingLayout>,
     marker: PhantomData<fn() -> T>,
 }
 
@@ -158,6 +205,8 @@ impl<T> Shape<T> {
             geometry,
             style: Style::default(),
             transform: Affine2::IDENTITY,
+            children: Vec::new(),
+            layout: None,
             marker: PhantomData,
         }
     }
@@ -209,21 +258,27 @@ impl<T> Shape<T> {
         self.transform = Affine2::from_translation(offset) * self.transform;
         self
     }
-}
 
-#[derive(Clone, Debug)]
-pub(crate) struct Object {
-    pub(crate) geometry: BezPath,
-    pub(crate) style: Style,
-    pub(crate) transform: Affine2,
-}
+    /// Places this shape next to `target` in `direction` with a default gap.
+    pub fn next_to(mut self, target: impl Into<AnyId>, direction: glam::Vec2) -> Self {
+        self.layout = Some(PendingLayout::NextTo {
+            target: target.into(),
+            direction,
+        });
+        self
+    }
 
-impl<T> From<Shape<T>> for Object {
-    fn from(shape: Shape<T>) -> Self {
-        Self {
-            geometry: shape.geometry,
-            style: shape.style,
-            transform: shape.transform,
-        }
+    /// Aligns this shape with `target` according to `direction`.
+    pub fn align_to(mut self, target: impl Into<AnyId>, direction: glam::Vec2) -> Self {
+        self.layout = Some(PendingLayout::AlignTo {
+            target: target.into(),
+            direction,
+        });
+        self
+    }
+
+    pub(crate) fn into_parts(self) -> (ObjectState, Option<PendingLayout>) {
+        let object = ObjectState::new(self.geometry, self.style, self.transform, self.children);
+        (object, self.layout)
     }
 }

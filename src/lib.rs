@@ -2,16 +2,26 @@
 
 #![warn(missing_docs)]
 
+mod anim;
 mod geometry;
+mod layout;
 mod object;
 mod output;
 mod render;
 mod scene;
 
+pub use anim::{
+    All, Animation, Create, Eased, Easing, FadeIn, FadeOut, Indicate, Rotate, Seq, Stagger, Timed,
+    Transform, all, create, ease_in, ease_in_out, ease_out, fade_in, fade_out, indicate, linear,
+    rotate, seq, smooth, stagger, transform,
+};
 pub use geometry::{arc, arrow, circle, line, polygon, square};
-pub use object::{Arc, Arrow, Circle, Color, Id, Line, Polygon, Shape, Square, Style};
+pub use layout::{Bounds, DOWN, LEFT, ORIGIN, RIGHT, UP};
+pub use object::{
+    AnyId, Arc, Arrow, Circle, Color, Group, Id, Line, ObjectState, Polygon, Shape, Square, Style,
+};
 pub use render::{Frame, Renderer};
-pub use scene::{Config, Scene};
+pub use scene::{Config, Scene, SceneState};
 
 /// The Manim blue.
 pub const BLUE: Color = Color::BLUE;
@@ -75,8 +85,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Common imports for working with `manimate`.
 pub mod prelude {
     pub use crate::{
-        Arc, Arrow, BLACK, BLUE, Circle, Color, Config, Error, Frame, GRAY, GREEN, Id, Line,
-        ORANGE, PURPLE, Polygon, RED, Renderer, Result, Scene, Shape, Square, Style, TRANSPARENT,
-        WHITE, YELLOW, arc, arrow, circle, line, polygon, square,
+        All, Animation, AnyId, Arc, Arrow, BLACK, BLUE, Bounds, Circle, Color, Config, Create,
+        DOWN, Eased, Easing, Error, FadeIn, FadeOut, Frame, GRAY, GREEN, Group, Id, Indicate, LEFT,
+        Line, ORANGE, ORIGIN, ObjectState, PURPLE, Polygon, RED, RIGHT, Renderer, Result, Rotate,
+        Scene, SceneState, Seq, Shape, Square, Stagger, Style, TRANSPARENT, Timed, Transform, UP,
+        WHITE, YELLOW, all, arc, arrow, circle, create, ease_in, ease_in_out, ease_out, fade_in,
+        fade_out, indicate, line, linear, polygon, rotate, seq, smooth, square, stagger, transform,
     };
 }

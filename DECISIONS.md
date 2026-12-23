@@ -13,3 +13,18 @@
 - Rendering uses `Rgba8Unorm` (non-sRGB) with 4x MSAA and a resolve target, alpha blending, and orthographic 2D projection. 3D/depth support is deferred to Phase 5.
 - Golden tests compare rendered frames against committed PNGs with a per-channel tolerance of 8 and allow up to 0.5% differing pixels.
 - Added `.gitignore` entry for example output in `out/`.
+
+## Phase 2 (Motion)
+
+- Scope: this commit implements Phase 2 only (timeline, core animations, morphing, composition, layout). Text/math, trackers, graphing, camera, 3D and preview are left for their phases.
+- `Scene::evaluate(t)` is a pure replay from the objects' base state: it applies every completed timeline entry at progress 1, then the active entry at its local progress, and clamps `t` to at least 0. Evaluating any times in any order therefore produces identical states.
+- Each `play` appends one timeline entry at the current end of the timeline. `wait` only advances the timeline duration. Zero, negative, NaN and infinite durations are normalized to 0 (except `wait`, which ignores non-positive/non-finite values).
+- Core animations default to 1 second and expose `.secs(seconds)` to override duration and `.ease(fn)` to wrap progress with an easing function. Easing functions are plain `fn(f32) -> f32`; `linear`, `smooth`, `ease_in`, `ease_out` and `ease_in_out` are provided.
+- `create` reveals geometry by arc length, including recursively through group children. `fade_in` lerps opacity from 0 to the animation-start opacity; `fade_out` lerps it from the start opacity to 0.
+- `transform` matches subpaths greedily by nearest centroid, promotes line/quadratic segments to cubics, subdivides the longest segment of a subpath until both counts match, interpolates control points linearly, and also lerps style and affine transform. Unmatched subpaths collapse to a point. `z_index` switches at completion.
+- `rotate` rotates by an angle in radians around `.about(point)` or the bounding-box center. `indicate` scales by `1 + (scale - 1) * sin(pi * progress)` around the bounding-box center (default peak 1.2).
+- `all` runs animations in parallel over its longest duration, `seq` concatenates durations, and `stagger(animations, delay)` offsets each animation start by `delay` seconds. Composition maps global progress to each child's local progress linearly.
+- Groups are created with `Scene::group(children)` and render their children through the group's transform and opacity. Layout directions are `UP`, `DOWN`, `LEFT`, `RIGHT`, `ORIGIN`; the default gap (`buff`) is 0.5 world units.
+- `next_to`, `align_to` and `arrange` are available both as `Shape` builders (for placement on `add`) and as `Scene` methods (for existing objects/groups). Directions are normalized. `arrange` spaces children along the dominant axis, centers them on the perpendicular axis, and preserves the group's center.
+- `Renderer::render(scene)` renders the final timeline state; `render_at(scene, t)` and `Scene::render_frame_at(t)` evaluate at an arbitrary time. MP4 rendering evaluates each frame at `frame_index / fps`.
+- The CLI's default `--duration` is the timeline duration (falling back to 1 second for a static scene).

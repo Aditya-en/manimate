@@ -3,7 +3,7 @@ use std::sync::mpsc;
 use wgpu::util::DeviceExt;
 
 use crate::render::camera::Camera2d;
-use crate::render::tess::Vertex;
+use crate::render::tess::{Vertex, tessellate_state};
 use crate::{Config, Error, Frame, Result, Scene};
 
 const SAMPLE_COUNT: u32 = 4;
@@ -177,8 +177,13 @@ impl Renderer {
         })
     }
 
-    /// Renders a scene and returns its RGBA pixels.
+    /// Renders a scene's final frame and returns its RGBA pixels.
     pub fn render(&self, scene: &Scene) -> Result<Frame> {
+        self.render_at(scene, scene.duration())
+    }
+
+    /// Renders a scene at `time` seconds and returns its RGBA pixels.
+    pub fn render_at(&self, scene: &Scene, time: f32) -> Result<Frame> {
         if scene.config().width != self.config.width || scene.config().height != self.config.height
         {
             return Err(Error::InvalidInput(
@@ -186,7 +191,8 @@ impl Renderer {
             ));
         }
 
-        let mesh = super::tess::tessellate_scene(scene)?;
+        let state = scene.evaluate(time);
+        let mesh = tessellate_state(&state)?;
         let camera = Camera2d::new(self.config.frame_width(), self.config.frame_height);
         let matrix = camera.view_proj().to_cols_array();
         self.queue

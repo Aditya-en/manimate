@@ -231,3 +231,27 @@ fn png_and_mp4_outputs() -> Result<()> {
     assert_eq!(&bytes[4..8], b"ftyp");
     Ok(())
 }
+
+#[test]
+fn animated_frames_evaluate_at_time() -> Result<()> {
+    let _guard = gpu_lock();
+    let mut scene = Scene::new(Config::new(120, 120));
+    let id = scene.add(circle(2.0).fill(BLUE).no_stroke());
+    scene.play(fade_in(id));
+
+    let start = scene.render_frame_at(0.0)?;
+    assert_eq!(start.pixel(60, 60), Some([0, 0, 0, 255]));
+    let middle = scene.render_frame_at(0.5)?;
+    let pixel = middle
+        .pixel(60, 60)
+        .ok_or_else(|| Error::InvalidInput("missing center pixel".into()))?;
+    assert!((i32::from(pixel[0]) - 44).abs() <= 8);
+    assert!((i32::from(pixel[1]) - 98).abs() <= 8);
+    assert!((i32::from(pixel[2]) - 111).abs() <= 8);
+    let end = scene.render_frame()?;
+    assert_eq!(end.pixel(60, 60), Some([88, 196, 221, 255]));
+
+    let start_again = scene.render_frame_at(0.0)?;
+    assert_eq!(start_again.rgba, start.rgba);
+    Ok(())
+}

@@ -1,8 +1,12 @@
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
+use glam::{Affine2, Vec2};
+use kurbo::BezPath;
 
-use crate::object::{Id, Object, Shape};
+use crate::anim::Animation;
+use crate::layout::{self, Bounds, DEFAULT_BUFF, apply_pending, bounds_of};
+use crate::object::{AnyId, Group, Id, ObjectState, Shape, Style};
 use crate::output::{Mp4Writer, write_png};
 use crate::{Color, Error, Frame, Renderer, Result};
 
@@ -50,17 +54,55 @@ impl Config {
     }
 }
 
-/// A scene holding a set of objects and the configuration to render them.
-#[derive(Clone, Debug, Default)]
-pub struct Scene {
-    config: Config,
-    objects: Vec<Object>,
-}
-
 impl Default for Config {
     fn default() -> Self {
         Self::hd()
     }
+}
+
+/// The evaluated state of every object in a scene at one point in time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneState {
+    pub(crate) objects: Vec<ObjectState>,
+}
+
+impl SceneState {
+    pub(crate) fn new(objects: Vec<ObjectState>) -> Self {
+        Self { objects }
+    }
+
+    /// Returns the state of an object by handle.
+    pub fn object(&self, id: impl Into<AnyId>) -> Option<&ObjectState> {
+        self.objects.get(id.into().index)
+    }
+
+    /// Returns the world-space bounds of an object or group by handle.
+    pub fn bounds(&self, id: impl Into<AnyId>) -> Option<Bounds> {
+        bounds_of(self, id.into().index)
+    }
+
+    pub(crate) fn object_at(&self, index: usize) -> Option<&ObjectState> {
+        self.objects.get(index)
+    }
+
+    pub(crate) fn object_at_mut(&mut self, index: usize) -> Option<&mut ObjectState> {
+        self.objects.get_mut(index)
+    }
+}
+
+struct TimelineEntry {
+    start: f32,
+    end: f32,
+    animation: Box<dyn Animation>,
+}
+
+/// A scene holding objects and a pure timeline of animations.
+#[derive(Default)]
+pub struct Scene {
+    config: Config,
+    objects: Vec<ObjectState>,
+    timeline: Vec<TimelineEntry>,
+    timeline_duration: f32,
 }
 
 impl Scene {
@@ -69,6 +111,8 @@ impl Scene {
         Self {
             config,
             objects: Vec::new(),
+            timeline: Vec::new(),
+            timeline_duration: 0.0,
         }
     }
 
@@ -79,22 +123,150 @@ impl Scene {
 
     /// Adds a shape to the scene and returns a typed handle to it.
     pub fn add<T>(&mut self, shape: Shape<T>) -> Id<T> {
+        let (mut object, pending) = shape.into_parts();
+        if let Some(pending_layout) = pending {
+            let mut state = self.evaluate(self.timeline_duration);
+            let moving = state.objects.len();
+            state.objects.push(object.clone());
+            apply_pending(&mut state, moving, pending_layout);
+            if let Some(placed) = state.objects.pop() {
+                object = placed;
+            }
+        }
         let index = self.objects.len();
-        self.objects.push(shape.into());
+        self.objects.push(object);
         Id::new(index)
     }
 
-    pub(crate) fn objects(&self) -> &[Object] {
-        &self.objects
+    /// Adds a group containing the given object handles.
+    pub fn group(&mut self, children: impl IntoIterator<Item = AnyId>) -> Id<Group> {
+        let child_indices: Vec<usize> = children
+            .into_iter()
+            .map(|child| child.index)
+            .filter(|&index| index < self.objects.len())
+            .collect();
+        let object = ObjectState::new(
+            BezPath::new(),
+            Style::default(),
+            Affine2::IDENTITY,
+            child_indices,
+        );
+        let index = self.objects.len();
+        self.objects.push(object);
+        Id::new(index)
     }
 
-    /// Renders the scene to a single RGBA frame.
+    /// Records an animation at the current end of the timeline.
+    pub fn play(&mut self, animation: impl Animation + 'static) {
+        let duration = animation.duration();
+        let duration = if duration.is_finite() && duration > 0.0 {
+            duration
+        } else {
+            0.0
+        };
+        let start = self.timeline_duration;
+        let end = start + duration;
+        self.timeline.push(TimelineEntry {
+            start,
+            end,
+            animation: Box::new(animation),
+        });
+        self.timeline_duration = end;
+    }
+
+    /// Advances the timeline by `seconds` without changing object state.
+    pub fn wait(&mut self, seconds: f32) {
+        if seconds.is_finite() && seconds > 0.0 {
+            self.timeline_duration += seconds;
+        }
+    }
+
+    /// Returns the total timeline duration in seconds.
+    pub fn duration(&self) -> f32 {
+        self.timeline_duration
+    }
+
+    /// Evaluates the scene's pure state at time `time`.
+    pub fn evaluate(&self, time: f32) -> SceneState {
+        let t = if time.is_finite() { time.max(0.0) } else { 0.0 };
+        let mut state = SceneState::new(self.objects.clone());
+        for entry in &self.timeline {
+            if t < entry.start {
+                break;
+            }
+            let progress = if entry.end <= entry.start {
+                1.0
+            } else {
+                ((t - entry.start) / (entry.end - entry.start)).clamp(0.0, 1.0)
+            };
+            entry.animation.apply(&mut state, progress);
+            if progress < 1.0 {
+                break;
+            }
+        }
+        state
+    }
+
+    fn base_state(&self) -> SceneState {
+        SceneState::new(self.objects.clone())
+    }
+
+    fn copy_transforms(&mut self, state: &SceneState) {
+        for (base, evaluated) in self.objects.iter_mut().zip(state.objects.iter()) {
+            base.transform = evaluated.transform;
+        }
+    }
+
+    /// Places an existing object next to another object in `direction`.
+    pub fn next_to(&mut self, moving: impl Into<AnyId>, target: impl Into<AnyId>, direction: Vec2) {
+        let mut state = self.base_state();
+        layout::next_to(
+            &mut state,
+            moving.into().index,
+            target.into().index,
+            direction,
+            DEFAULT_BUFF,
+        );
+        self.copy_transforms(&state);
+    }
+
+    /// Aligns an existing object with another object according to `direction`.
+    pub fn align_to(
+        &mut self,
+        moving: impl Into<AnyId>,
+        target: impl Into<AnyId>,
+        direction: Vec2,
+    ) {
+        let mut state = self.base_state();
+        layout::align_to(
+            &mut state,
+            moving.into().index,
+            target.into().index,
+            direction,
+        );
+        self.copy_transforms(&state);
+    }
+
+    /// Arranges a group's children in `direction` with a default gap.
+    pub fn arrange(&mut self, group: impl Into<AnyId>, direction: Vec2) {
+        let mut state = self.base_state();
+        layout::arrange(&mut state, group.into().index, direction, DEFAULT_BUFF);
+        self.copy_transforms(&state);
+    }
+
+    /// Renders the scene's final frame to a single RGBA frame.
     pub fn render_frame(&self) -> Result<Frame> {
         let renderer = Renderer::new(&self.config)?;
         renderer.render(self)
     }
 
-    /// Renders the scene to a PNG file.
+    /// Renders the scene at `time` to a single RGBA frame.
+    pub fn render_frame_at(&self, time: f32) -> Result<Frame> {
+        let renderer = Renderer::new(&self.config)?;
+        renderer.render_at(self, time)
+    }
+
+    /// Renders the scene's final frame to a PNG file.
     pub fn render_to_png(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
         ensure_parent_dir(path)?;
@@ -102,7 +274,7 @@ impl Scene {
         write_png(path, &frame)
     }
 
-    /// Renders the scene to an MP4 file lasting `duration` seconds.
+    /// Renders `duration` seconds of animation to an MP4 file.
     pub fn render_to_mp4(&self, path: impl AsRef<Path>, duration: f32) -> Result<()> {
         if !(duration > 0.0 && duration.is_finite()) {
             return Err(Error::InvalidInput(
@@ -114,10 +286,13 @@ impl Scene {
         }
         let path = path.as_ref();
         ensure_parent_dir(path)?;
-        let frame = self.render_frame()?;
+        let renderer = Renderer::new(&self.config)?;
         let frame_count = ((duration * self.config.fps as f32).round() as usize).max(1);
-        let mut writer = Mp4Writer::new(path, frame.width, frame.height, self.config.fps)?;
-        for _ in 0..frame_count {
+        let mut writer =
+            Mp4Writer::new(path, self.config.width, self.config.height, self.config.fps)?;
+        for frame_index in 0..frame_count {
+            let time = frame_index as f32 / self.config.fps as f32;
+            let frame = renderer.render_at(self, time)?;
             writer.write_frame(&frame.rgba)?;
         }
         writer.finish()
@@ -127,6 +302,8 @@ impl Scene {
     ///
     /// Use `--png <PATH>` and/or `--mp4 <PATH>` to choose outputs. Without
     /// either flag, an MP4 is written next to the executable's current name.
+    /// `--duration` defaults to the scene's timeline duration, or 1 second if
+    /// the scene is static.
     pub fn run(&self) -> Result<()> {
         let cli = Cli::parse();
         let mut rendered = false;
@@ -134,13 +311,20 @@ impl Scene {
             self.render_to_png(&path)?;
             rendered = true;
         }
+        let duration = cli.duration.unwrap_or({
+            if self.timeline_duration > 0.0 {
+                self.timeline_duration
+            } else {
+                1.0
+            }
+        });
         if let Some(path) = cli.mp4 {
-            self.render_to_mp4(&path, cli.duration)?;
+            self.render_to_mp4(&path, duration)?;
             rendered = true;
         }
         if !rendered {
             let path = default_mp4_path();
-            self.render_to_mp4(&path, cli.duration)?;
+            self.render_to_mp4(&path, duration)?;
         }
         Ok(())
     }
@@ -155,9 +339,9 @@ struct Cli {
     /// Write an MP4 video to this path.
     #[arg(long)]
     mp4: Option<PathBuf>,
-    /// MP4 duration in seconds.
-    #[arg(long, default_value_t = 1.0)]
-    duration: f32,
+    /// MP4 duration in seconds; defaults to the timeline duration.
+    #[arg(long)]
+    duration: Option<f32>,
 }
 
 fn default_mp4_path() -> PathBuf {
