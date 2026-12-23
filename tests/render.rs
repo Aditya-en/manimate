@@ -275,3 +275,45 @@ fn code_highlighting_renders_multiple_colors() -> Result<()> {
     );
     Ok(())
 }
+
+fn blue_stats(frame: &Frame) -> (usize, f64) {
+    let mut count = 0usize;
+    let mut sum_x = 0.0;
+    for (index, pixel) in frame.rgba.as_chunks::<4>().0.iter().enumerate() {
+        if pixel[2] > 150 && pixel[0] < 150 {
+            count += 1;
+            sum_x += (index % frame.width as usize) as f64;
+        }
+    }
+    (count, sum_x / count.max(1) as f64)
+}
+
+#[test]
+fn camera_pan_and_zoom_affect_rendered_frame() -> Result<()> {
+    let _guard = gpu_lock();
+    let mut base = Scene::new(Config::new(320, 180));
+    base.add(circle(0.7).fill(BLUE));
+    let base_frame = base.render_frame()?;
+    let (base_count, base_x) = blue_stats(&base_frame);
+
+    let mut pan = Scene::new(Config::new(320, 180));
+    pan.add(circle(0.7).fill(BLUE));
+    pan.play(camera_to(Vec2::new(2.0, 0.0), 8.0).secs(1.0));
+    let pan_frame = pan.render_frame_at(1.5)?;
+    let (_, pan_x) = blue_stats(&pan_frame);
+    assert!(
+        pan_x < base_x - 10.0,
+        "pan should move circle left: {base_x} vs {pan_x}"
+    );
+
+    let mut zoom = Scene::new(Config::new(320, 180));
+    zoom.add(circle(0.7).fill(BLUE));
+    zoom.play(zoom_to(4.0).secs(1.0));
+    let zoom_frame = zoom.render_frame_at(1.5)?;
+    let (zoom_count, _) = blue_stats(&zoom_frame);
+    assert!(
+        zoom_count > base_count * 2,
+        "zoom should enlarge circle: {base_count} vs {zoom_count}"
+    );
+    Ok(())
+}

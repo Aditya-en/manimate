@@ -1,5 +1,6 @@
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::Arc as StdArc;
 
 use glam::Affine2;
 use kurbo::BezPath;
@@ -177,6 +178,29 @@ pub struct Math;
 /// Marker type for Typst code blocks.
 #[derive(Clone, Copy, Debug)]
 pub struct Code;
+/// Marker type for plotted curves.
+#[derive(Clone, Copy, Debug)]
+pub struct Plot;
+/// Marker type for filled areas under curves.
+#[derive(Clone, Copy, Debug)]
+pub struct Area;
+/// Marker type for redrawn objects.
+#[derive(Clone, Copy, Debug)]
+pub struct Redraw;
+
+/// Signature of a redraw callback.
+pub(crate) type RedrawCallback =
+    StdArc<dyn Fn(&crate::anim::TrackerValues<'_>) -> Shape<Redraw> + Send + Sync>;
+
+/// A redraw callback evaluated from tracker values each frame.
+#[derive(Clone)]
+pub(crate) struct RedrawFn(pub(crate) RedrawCallback);
+
+impl fmt::Debug for RedrawFn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RedrawFn")
+    }
+}
 
 /// The state of one object: its geometry, style and local transform.
 #[derive(Clone, Debug, PartialEq)]
@@ -218,6 +242,7 @@ pub struct Shape<T> {
     pub(crate) children: Vec<usize>,
     pub(crate) glyphs: Vec<GlyphPath>,
     pub(crate) layout: Option<PendingLayout>,
+    pub(crate) redraw: Option<RedrawFn>,
     marker: PhantomData<fn() -> T>,
 }
 
@@ -230,6 +255,7 @@ impl<T> Shape<T> {
             children: Vec::new(),
             glyphs: Vec::new(),
             layout: None,
+            redraw: None,
             marker: PhantomData,
         }
     }
@@ -314,6 +340,7 @@ impl<T> Shape<T> {
         (object, self.layout)
     }
 
+    #[cfg(feature = "text")]
     pub(crate) fn from_text(geometry: BezPath, glyphs: Vec<GlyphPath>, fill: Color) -> Shape<T> {
         let style = Style {
             fill: Some(fill),
@@ -327,6 +354,20 @@ impl<T> Shape<T> {
             children: Vec::new(),
             glyphs,
             layout: None,
+            redraw: None,
+            marker: PhantomData,
+        }
+    }
+
+    pub(crate) fn from_object(object: ObjectState) -> Shape<T> {
+        Shape {
+            geometry: object.geometry,
+            style: object.style,
+            transform: object.transform,
+            children: object.children,
+            glyphs: object.glyphs,
+            layout: None,
+            redraw: None,
             marker: PhantomData,
         }
     }

@@ -40,3 +40,12 @@
 - `write` reveals glyph objects glyph-by-glyph and group children sequentially, falling back to arc-length `Create` for non-text geometry.
 - `TransformMatchingTex` matches source and target glyphs greedily by a normalized outline-shape signature (bounding-box center/scale and path commands), morphs matched pairs, and shrinks/fades unmatched glyphs. If either side has no glyphs it falls back to ordinary path morphing.
 - Extra dependencies behind `text`: `typst` (required), `typst-layout` (provides `PagedDocument`), `typst-assets` with `fonts` (bundled fonts), and `ttf-parser` (implements outline extraction against Typst's font faces).
+
+## Phase 4 (Math tools and 2D camera)
+
+- Scope: this commit implements Phase 4 only: `ValueTracker` with `set_value`, `always_redraw`, `Axes`, `NumberPlane`, `plot`, `area`, and the animatable 2D camera (`MovingCameraScene` plus `camera_to`/`pan_to`/`zoom_to`). 3D and preview remain for later phases.
+- Trackers are scene-owned scalar slots. `set_value(tracker, target)` is a normal timeline animation that lerps from the value at animation start to `target` over its duration, so replay and out-of-order evaluation remain deterministic.
+- `always_redraw` stores a clonable callback on the shape. After the timeline replay, `Scene::evaluate` rebuilds each redraw object from the current tracker snapshot; `Scene::add` keeps the callback out of `ObjectState` while preserving the placeholder's insertion order and z-slot. Redraw objects currently replace the base object wholesale, which is sufficient for trackers driven by the timeline.
+- `Axes` and `NumberPlane` use data coordinates directly as world coordinates and expose `.shape()` to produce drawable `Shape<Axes>`/`Shape<NumberPlane>`. `plot(axes, f, x_range)` samples 256 points into a stroked curve, `area` closes the same samples down to y = 0 as a translucent filled shape, and `Axes::plot`/`axes.area` are convenience methods.
+- The 2D camera lives in `SceneState` as `Camera { center, frame_height }`. `Camera2d::centered` translates and scales the orthographic projection; width is derived from the config aspect ratio so zoom only changes vertical extent. `MovingCameraScene` is a type alias for `Scene` because one scene type already supports both.
+- No new dependencies were added in this phase.

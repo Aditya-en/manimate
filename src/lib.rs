@@ -4,6 +4,7 @@
 
 mod anim;
 mod geometry;
+mod graph;
 mod layout;
 mod object;
 mod output;
@@ -13,19 +14,21 @@ mod scene;
 mod text;
 
 pub use anim::{
-    All, Animation, Create, Eased, Easing, FadeIn, FadeOut, Indicate, Rotate, Seq, Stagger, Timed,
-    Transform, TransformMatchingTex, Write, all, create, ease_in, ease_in_out, ease_out, fade_in,
-    fade_out, indicate, linear, rotate, seq, smooth, stagger, transform, transform_matching_tex,
-    write,
+    All, Animation, CameraAnimation, Create, Eased, Easing, FadeIn, FadeOut, Indicate, Rotate, Seq,
+    SetValue, Stagger, Timed, TrackerValues, Transform, TransformMatchingTex, ValueTracker, Write,
+    all, always_redraw, camera_to, create, ease_in, ease_in_out, ease_out, fade_in, fade_out,
+    indicate, linear, pan_to, rotate, seq, set_value, smooth, stagger, transform,
+    transform_matching_tex, write, zoom_to,
 };
 pub use geometry::{arc, arrow, circle, line, polygon, square};
+pub use graph::{Axes, NumberPlane, area, plot};
 pub use layout::{Bounds, DOWN, LEFT, ORIGIN, RIGHT, UP};
 pub use object::{
-    AnyId, Arc, Arrow, Circle, Code, Color, Group, Id, Line, Math, ObjectState, Polygon, Shape,
-    Square, Style, Text,
+    AnyId, Arc, Area, Arrow, Circle, Code, Color, Group, Id, Line, Math, ObjectState, Plot,
+    Polygon, Redraw, Shape, Square, Style, Text,
 };
 pub use render::{Frame, Renderer};
-pub use scene::{Config, Scene, SceneState};
+pub use scene::{Camera, Config, MovingCameraScene, Scene, SceneState};
 #[cfg(feature = "text")]
 pub use text::{code, math, text};
 
@@ -95,13 +98,16 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Common imports for working with `manimate`.
 pub mod prelude {
     pub use crate::{
-        All, Animation, AnyId, Arc, Arrow, BLACK, BLUE, Bounds, Circle, Color, Config, Create,
-        DOWN, Eased, Easing, Error, FadeIn, FadeOut, Frame, GRAY, GREEN, Group, Id, Indicate, LEFT,
-        Line, ORANGE, ORIGIN, ObjectState, PURPLE, Polygon, RED, RIGHT, Renderer, Result, Rotate,
-        Scene, SceneState, Seq, Shape, Square, Stagger, Style, TRANSPARENT, Timed, Transform,
-        TransformMatchingTex, UP, WHITE, Write, YELLOW, all, arc, arrow, circle, create, ease_in,
-        ease_in_out, ease_out, fade_in, fade_out, indicate, line, linear, polygon, rotate, seq,
-        smooth, square, stagger, transform, transform_matching_tex, write,
+        All, Animation, AnyId, Arc, Area, Arrow, Axes, BLACK, BLUE, Bounds, Camera,
+        CameraAnimation, Circle, Color, Config, Create, DOWN, Eased, Easing, Error, FadeIn,
+        FadeOut, Frame, GRAY, GREEN, Group, Id, Indicate, LEFT, Line, MovingCameraScene,
+        NumberPlane, ORANGE, ORIGIN, ObjectState, PURPLE, Plot, Polygon, RED, RIGHT, Redraw,
+        Renderer, Result, Rotate, Scene, SceneState, Seq, SetValue, Shape, Square, Stagger, Style,
+        TRANSPARENT, Timed, TrackerValues, Transform, TransformMatchingTex, UP, ValueTracker,
+        WHITE, Write, YELLOW, all, always_redraw, arc, area, arrow, camera_to, circle, create,
+        ease_in, ease_in_out, ease_out, fade_in, fade_out, indicate, line, linear, pan_to, plot,
+        polygon, rotate, seq, set_value, smooth, square, stagger, transform,
+        transform_matching_tex, write, zoom_to,
     };
     #[cfg(feature = "text")]
     pub use crate::{Code, Math, Text, code, math, text};

@@ -4,9 +4,9 @@ use clap::Parser;
 use glam::{Affine2, Vec2};
 use kurbo::BezPath;
 
-use crate::anim::Animation;
+use crate::anim::{Animation, TrackerValues, ValueTracker};
 use crate::layout::{self, Bounds, DEFAULT_BUFF, apply_pending, bounds_of};
-use crate::object::{AnyId, Group, Id, ObjectState, Shape, Style};
+use crate::object::{AnyId, Group, Id, ObjectState, RedrawFn, Shape, Style};
 use crate::output::{Mp4Writer, write_png};
 use crate::{Color, Error, Frame, Renderer, Result};
 
@@ -60,15 +60,39 @@ impl Default for Config {
     }
 }
 
+/// The 2D camera's view center and vertical world extent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera {
+    /// World-space point at the center of the view.
+    pub center: Vec2,
+    /// Number of world units covered vertically.
+    pub frame_height: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            center: Vec2::ZERO,
+            frame_height: Config::hd().frame_height,
+        }
+    }
+}
+
 /// The evaluated state of every object in a scene at one point in time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneState {
     pub(crate) objects: Vec<ObjectState>,
+    pub(crate) trackers: Vec<f32>,
+    pub(crate) camera: Camera,
 }
 
 impl SceneState {
-    pub(crate) fn new(objects: Vec<ObjectState>) -> Self {
-        Self { objects }
+    pub(crate) fn new(objects: Vec<ObjectState>, trackers: Vec<f32>, camera: Camera) -> Self {
+        Self {
+            objects,
+            trackers,
+            camera,
+        }
     }
 
     /// Returns the state of an object by handle.
@@ -79,6 +103,16 @@ impl SceneState {
     /// Returns the world-space bounds of an object or group by handle.
     pub fn bounds(&self, id: impl Into<AnyId>) -> Option<Bounds> {
         bounds_of(self, id.into().index)
+    }
+
+    /// Returns the current value of a value tracker.
+    pub fn tracker(&self, tracker: ValueTracker) -> f32 {
+        self.trackers.get(tracker.index).copied().unwrap_or(0.0)
+    }
+
+    /// Returns the evaluated camera state.
+    pub fn camera(&self) -> Camera {
+        self.camera
     }
 
     pub(crate) fn object_at(&self, index: usize) -> Option<&ObjectState> {
@@ -96,11 +130,16 @@ struct TimelineEntry {
     animation: Box<dyn Animation>,
 }
 
+/// A scene whose 2D camera can be animated with pan and zoom.
+pub type MovingCameraScene = Scene;
+
 /// A scene holding objects and a pure timeline of animations.
 #[derive(Default)]
 pub struct Scene {
     config: Config,
     objects: Vec<ObjectState>,
+    redraws: Vec<Option<RedrawFn>>,
+    trackers: Vec<f32>,
     timeline: Vec<TimelineEntry>,
     timeline_duration: f32,
 }
@@ -111,6 +150,8 @@ impl Scene {
         Self {
             config,
             objects: Vec::new(),
+            redraws: Vec::new(),
+            trackers: Vec::new(),
             timeline: Vec::new(),
             timeline_duration: 0.0,
         }
@@ -121,8 +162,19 @@ impl Scene {
         &self.config
     }
 
+    /// Adds an animatable scalar value tracker and returns its handle.
+    pub fn tracker(&mut self, initial: f32) -> ValueTracker {
+        let initial = if initial.is_finite() { initial } else { 0.0 };
+        let tracker = ValueTracker {
+            index: self.trackers.len(),
+        };
+        self.trackers.push(initial);
+        tracker
+    }
+
     /// Adds a shape to the scene and returns a typed handle to it.
-    pub fn add<T>(&mut self, shape: Shape<T>) -> Id<T> {
+    pub fn add<T>(&mut self, mut shape: Shape<T>) -> Id<T> {
+        let redraw = shape.redraw.take();
         let (mut object, pending) = shape.into_parts();
         if let Some(pending_layout) = pending {
             let mut state = self.evaluate(self.timeline_duration);
@@ -135,6 +187,7 @@ impl Scene {
         }
         let index = self.objects.len();
         self.objects.push(object);
+        self.redraws.push(redraw);
         Id::new(index)
     }
 
@@ -154,6 +207,7 @@ impl Scene {
         );
         let index = self.objects.len();
         self.objects.push(object);
+        self.redraws.push(None);
         Id::new(index)
     }
 
@@ -190,7 +244,14 @@ impl Scene {
     /// Evaluates the scene's pure state at time `time`.
     pub fn evaluate(&self, time: f32) -> SceneState {
         let t = if time.is_finite() { time.max(0.0) } else { 0.0 };
-        let mut state = SceneState::new(self.objects.clone());
+        let mut state = SceneState::new(
+            self.objects.clone(),
+            self.trackers.clone(),
+            Camera {
+                center: Vec2::ZERO,
+                frame_height: self.config.frame_height,
+            },
+        );
         for entry in &self.timeline {
             if t < entry.start {
                 break;
@@ -205,11 +266,31 @@ impl Scene {
                 break;
             }
         }
+        let values = TrackerValues {
+            values: &state.trackers,
+        };
+        let objects = &mut state.objects;
+        for (index, redraw) in self.redraws.iter().enumerate() {
+            if let Some(redraw) = redraw {
+                let shape = (redraw.0)(&values);
+                let (object, _) = shape.into_parts();
+                if let Some(slot) = objects.get_mut(index) {
+                    *slot = object;
+                }
+            }
+        }
         state
     }
 
     fn base_state(&self) -> SceneState {
-        SceneState::new(self.objects.clone())
+        SceneState::new(
+            self.objects.clone(),
+            self.trackers.clone(),
+            Camera {
+                center: Vec2::ZERO,
+                frame_height: self.config.frame_height,
+            },
+        )
     }
 
     fn copy_transforms(&mut self, state: &SceneState) {

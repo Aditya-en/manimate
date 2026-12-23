@@ -1,11 +1,15 @@
+mod camera;
 mod compose;
 mod create;
 mod easing;
+mod tracker;
 mod transform;
 
+pub use camera::{CameraAnimation, camera_to, pan_to, zoom_to};
 pub use compose::{All, Seq, Stagger, all, seq, stagger};
 pub use create::{Create, FadeIn, FadeOut, Write, create, fade_in, fade_out, write};
 pub use easing::{Easing, ease_in, ease_in_out, ease_out, linear, smooth};
+pub use tracker::{SetValue, TrackerValues, ValueTracker, always_redraw, set_value};
 pub use transform::{
     Indicate, Rotate, Transform, TransformMatchingTex, indicate, rotate, transform,
     transform_matching_tex,

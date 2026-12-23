@@ -193,7 +193,10 @@ impl Renderer {
 
         let state = scene.evaluate(time);
         let mesh = tessellate_state(&state)?;
-        let camera = Camera2d::new(self.config.frame_width(), self.config.frame_height);
+        let camera_state = state.camera();
+        let frame_height = camera_state.frame_height;
+        let frame_width = frame_height * self.config.width as f32 / self.config.height as f32;
+        let camera = Camera2d::centered(camera_state.center, frame_width, frame_height);
         let matrix = camera.view_proj().to_cols_array();
         self.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&matrix));

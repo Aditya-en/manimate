@@ -7,10 +7,13 @@ pub(crate) struct Camera2d {
 }
 
 impl Camera2d {
-    /// Creates a camera whose view covers the given world-space dimensions.
-    pub(crate) fn new(frame_width: f32, frame_height: f32) -> Self {
+    /// Creates a camera looking at `center` with the given world-space extents.
+    pub(crate) fn centered(center: glam::Vec2, frame_width: f32, frame_height: f32) -> Self {
+        let sx = 2.0 / frame_width;
+        let sy = 2.0 / frame_height;
         let view_proj =
-            Mat4::from_scale(glam::Vec3::new(2.0 / frame_width, 2.0 / frame_height, 1.0));
+            Mat4::from_translation(glam::Vec3::new(-center.x * sx, -center.y * sy, 0.0))
+                * Mat4::from_scale(glam::Vec3::new(sx, sy, 1.0));
         Self { view_proj }
     }
 
