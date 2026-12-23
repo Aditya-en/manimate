@@ -153,7 +153,9 @@ fn tessellate_stroke(
         position: [vertex.position().x, vertex.position().y],
         color: [color.r, color.g, color.b, alpha],
     });
-    let options = StrokeOptions::default().with_line_width(width);
+    let options = StrokeOptions::default()
+        .with_line_width(width)
+        .with_tolerance(0.001);
     StrokeTessellator::new().tessellate_path(path, &options, &mut builder)?;
     Ok(())
 }
