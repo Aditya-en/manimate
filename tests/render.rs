@@ -255,3 +255,23 @@ fn animated_frames_evaluate_at_time() -> Result<()> {
     assert_eq!(start_again.rgba, start.rgba);
     Ok(())
 }
+
+#[cfg(feature = "text")]
+#[test]
+fn code_highlighting_renders_multiple_colors() -> Result<()> {
+    let _guard = gpu_lock();
+    let mut scene = Scene::new(Config::new(640, 360));
+    scene.add(code("let answer = 42;", "rust"));
+    let frame = scene.render_frame()?;
+    let mut colors = std::collections::HashSet::new();
+    for pixel in frame.rgba.as_chunks::<4>().0 {
+        if u16::from(pixel[0]) + u16::from(pixel[1]) + u16::from(pixel[2]) > 120 {
+            colors.insert((pixel[0] / 32, pixel[1] / 32, pixel[2] / 32));
+        }
+    }
+    assert!(
+        colors.len() >= 3,
+        "expected multiple syntax colors, got {colors:?}"
+    );
+    Ok(())
+}

@@ -85,6 +85,22 @@ pub fn arc(center: Vec2, radius: f32, start_angle: f32, sweep_angle: f32) -> Sha
     Shape::new(arc.to_path(TOLERANCE))
 }
 
+pub(crate) fn combine_paths(paths: &[BezPath]) -> BezPath {
+    let mut out = BezPath::new();
+    for path in paths {
+        for element in path.iter() {
+            match element {
+                PathEl::MoveTo(p) => out.move_to(p),
+                PathEl::LineTo(p) => out.line_to(p),
+                PathEl::QuadTo(c, p) => out.quad_to(c, p),
+                PathEl::CurveTo(c1, c2, p) => out.curve_to(c1, c2, p),
+                PathEl::ClosePath => out.close_path(),
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn transformed_path(path: &BezPath, transform: Affine2) -> BezPath {
     let apply = |p: Point| {
         let v = transform.transform_point2(Vec2::new(p.x as f32, p.y as f32));

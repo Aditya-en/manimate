@@ -9,19 +9,25 @@ mod object;
 mod output;
 mod render;
 mod scene;
+#[cfg(feature = "text")]
+mod text;
 
 pub use anim::{
     All, Animation, Create, Eased, Easing, FadeIn, FadeOut, Indicate, Rotate, Seq, Stagger, Timed,
-    Transform, all, create, ease_in, ease_in_out, ease_out, fade_in, fade_out, indicate, linear,
-    rotate, seq, smooth, stagger, transform,
+    Transform, TransformMatchingTex, Write, all, create, ease_in, ease_in_out, ease_out, fade_in,
+    fade_out, indicate, linear, rotate, seq, smooth, stagger, transform, transform_matching_tex,
+    write,
 };
 pub use geometry::{arc, arrow, circle, line, polygon, square};
 pub use layout::{Bounds, DOWN, LEFT, ORIGIN, RIGHT, UP};
 pub use object::{
-    AnyId, Arc, Arrow, Circle, Color, Group, Id, Line, ObjectState, Polygon, Shape, Square, Style,
+    AnyId, Arc, Arrow, Circle, Code, Color, Group, Id, Line, Math, ObjectState, Polygon, Shape,
+    Square, Style, Text,
 };
 pub use render::{Frame, Renderer};
 pub use scene::{Config, Scene, SceneState};
+#[cfg(feature = "text")]
+pub use text::{code, math, text};
 
 /// The Manim blue.
 pub const BLUE: Color = Color::BLUE;
@@ -77,6 +83,10 @@ pub enum Error {
     /// An argument or configuration value was invalid.
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    /// Typst failed to typeset a text, math or code source.
+    #[cfg(feature = "text")]
+    #[error("typesetting failed: {0}")]
+    Text(String),
 }
 
 /// A convenient result alias using [`Error`].
@@ -88,8 +98,11 @@ pub mod prelude {
         All, Animation, AnyId, Arc, Arrow, BLACK, BLUE, Bounds, Circle, Color, Config, Create,
         DOWN, Eased, Easing, Error, FadeIn, FadeOut, Frame, GRAY, GREEN, Group, Id, Indicate, LEFT,
         Line, ORANGE, ORIGIN, ObjectState, PURPLE, Polygon, RED, RIGHT, Renderer, Result, Rotate,
-        Scene, SceneState, Seq, Shape, Square, Stagger, Style, TRANSPARENT, Timed, Transform, UP,
-        WHITE, YELLOW, all, arc, arrow, circle, create, ease_in, ease_in_out, ease_out, fade_in,
-        fade_out, indicate, line, linear, polygon, rotate, seq, smooth, square, stagger, transform,
+        Scene, SceneState, Seq, Shape, Square, Stagger, Style, TRANSPARENT, Timed, Transform,
+        TransformMatchingTex, UP, WHITE, Write, YELLOW, all, arc, arrow, circle, create, ease_in,
+        ease_in_out, ease_out, fade_in, fade_out, indicate, line, linear, polygon, rotate, seq,
+        smooth, square, stagger, transform, transform_matching_tex, write,
     };
+    #[cfg(feature = "text")]
+    pub use crate::{Code, Math, Text, code, math, text};
 }

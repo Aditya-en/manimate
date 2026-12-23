@@ -3,6 +3,12 @@ name = "manimate"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = []
+text = ["dep:typst", "dep:typst-layout", "dep:typst-assets", "dep:ttf-parser"]
+preview = ["dep:winit"]
+three = []
+
 [dependencies]
 bytemuck = "1.25.2"
 clap = { version = "4.6.9", features = ["derive"] }
@@ -13,3 +19,12 @@ png = "0.18.1"
 pollster = "1.0.3"
 thiserror = "2.0.24"
 wgpu = "31.0.1"
+typst = { version = "0.15.1", optional = true }
+typst-layout = { version = "0.15.1", optional = true }
+typst-assets = { version = "0.15.1", optional = true, features = ["fonts"] }
+ttf-parser = { version = "0.25", optional = true }
+winit = { version = "0.30", optional = true }
+
+[[example]]
+name = "text"
+required-features = ["text"]

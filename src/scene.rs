@@ -150,6 +150,7 @@ impl Scene {
             Style::default(),
             Affine2::IDENTITY,
             child_indices,
+            Vec::new(),
         );
         let index = self.objects.len();
         self.objects.push(object);

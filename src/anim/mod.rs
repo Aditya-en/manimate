@@ -4,9 +4,12 @@ mod easing;
 mod transform;
 
 pub use compose::{All, Seq, Stagger, all, seq, stagger};
-pub use create::{Create, FadeIn, FadeOut, create, fade_in, fade_out};
+pub use create::{Create, FadeIn, FadeOut, Write, create, fade_in, fade_out, write};
 pub use easing::{Easing, ease_in, ease_in_out, ease_out, linear, smooth};
-pub use transform::{Indicate, Rotate, Transform, indicate, rotate, transform};
+pub use transform::{
+    Indicate, Rotate, Transform, TransformMatchingTex, indicate, rotate, transform,
+    transform_matching_tex,
+};
 
 use crate::scene::SceneState;
 

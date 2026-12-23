@@ -84,8 +84,21 @@ fn tessellate_node(
         return Ok(());
     }
     let transform = parent_transform * object.transform;
-    if object.geometry.iter().next().is_some() {
-        tessellate_geometry(&object.geometry, object.style, transform, opacity, mesh)?;
+    if object.glyphs.is_empty() {
+        if object.geometry.iter().next().is_some() {
+            tessellate_geometry(&object.geometry, object.style, transform, opacity, mesh)?;
+        }
+    } else {
+        for glyph in &object.glyphs {
+            if glyph.geometry.iter().next().is_none() {
+                continue;
+            }
+            let mut style = object.style;
+            if let Some(color) = glyph.color {
+                style.fill = Some(color);
+            }
+            tessellate_geometry(&glyph.geometry, style, transform, opacity, mesh)?;
+        }
     }
     for &child in &object.children {
         tessellate_node(state, child, transform, opacity, mesh)?;

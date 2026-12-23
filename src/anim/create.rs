@@ -1,8 +1,8 @@
 use kurbo::BezPath;
 
 use crate::anim::Animation;
-use crate::geometry::partial_path;
-use crate::object::AnyId;
+use crate::geometry::{combine_paths, partial_path};
+use crate::object::{AnyId, GlyphPath};
 use crate::scene::SceneState;
 
 /// Reveals an object's path progressively.
@@ -26,6 +26,27 @@ fn apply_create(state: &mut SceneState, index: usize, progress: f32) {
         }
         return;
     }
+    if !object.glyphs.is_empty() {
+        let glyphs = object
+            .glyphs
+            .iter()
+            .map(|glyph| GlyphPath {
+                geometry: partial_path(&glyph.geometry, progress),
+                color: glyph.color,
+            })
+            .collect::<Vec<_>>();
+        let geometry = combine_paths(
+            &glyphs
+                .iter()
+                .map(|glyph| glyph.geometry.clone())
+                .collect::<Vec<_>>(),
+        );
+        if let Some(object) = state.object_at_mut(index) {
+            object.geometry = geometry;
+            object.glyphs = glyphs;
+        }
+        return;
+    }
     let geometry = if progress <= 0.0 {
         BezPath::new()
     } else if progress >= 1.0 {
@@ -38,6 +59,54 @@ fn apply_create(state: &mut SceneState, index: usize, progress: f32) {
     }
 }
 
+fn apply_write(state: &mut SceneState, index: usize, progress: f32) {
+    let Some(object) = state.object_at(index) else {
+        return;
+    };
+    if !object.children.is_empty() {
+        let children = object.children.clone();
+        let count = children.len() as f32;
+        for (position, child) in children.into_iter().enumerate() {
+            let local = (progress * count - position as f32).clamp(0.0, 1.0);
+            apply_write(state, child, local);
+        }
+        return;
+    }
+    if object.glyphs.is_empty() {
+        apply_create(state, index, progress);
+        return;
+    }
+    let scaled = progress * object.glyphs.len() as f32;
+    let glyphs = object
+        .glyphs
+        .iter()
+        .enumerate()
+        .map(|(position, glyph)| {
+            let local = (scaled - position as f32).clamp(0.0, 1.0);
+            GlyphPath {
+                geometry: if local <= 0.0 {
+                    BezPath::new()
+                } else if local >= 1.0 {
+                    glyph.geometry.clone()
+                } else {
+                    partial_path(&glyph.geometry, local)
+                },
+                color: glyph.color,
+            }
+        })
+        .collect::<Vec<_>>();
+    let geometry = combine_paths(
+        &glyphs
+            .iter()
+            .map(|glyph| glyph.geometry.clone())
+            .collect::<Vec<_>>(),
+    );
+    if let Some(object) = state.object_at_mut(index) {
+        object.geometry = geometry;
+        object.glyphs = glyphs;
+    }
+}
+
 impl Animation for Create {
     fn duration(&self) -> f32 {
         1.0
@@ -45,6 +114,26 @@ impl Animation for Create {
 
     fn apply(&self, state: &mut SceneState, progress: f32) {
         apply_create(state, self.id.index, progress.clamp(0.0, 1.0));
+    }
+}
+
+/// Writes text glyph by glyph, or reveals shapes like [`Create`].
+pub struct Write {
+    id: AnyId,
+}
+
+/// Creates a [`Write`] animation for an object.
+pub fn write(id: impl Into<AnyId>) -> Write {
+    Write { id: id.into() }
+}
+
+impl Animation for Write {
+    fn duration(&self) -> f32 {
+        1.0
+    }
+
+    fn apply(&self, state: &mut SceneState, progress: f32) {
+        apply_write(state, self.id.index, progress.clamp(0.0, 1.0));
     }
 }
 

@@ -89,6 +89,15 @@ impl Default for Style {
     }
 }
 
+/// One positioned glyph outline with an optional Typst-provided color.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GlyphPath {
+    /// Outline in object-local coordinates.
+    pub(crate) geometry: BezPath,
+    /// Color overriding the object's fill color when present.
+    pub(crate) color: Option<Color>,
+}
+
 /// A copiable typed handle to an object in a [`crate::Scene`].
 pub struct Id<T> {
     pub(crate) index: usize,
@@ -159,6 +168,15 @@ pub struct Arc;
 /// Marker type for groups.
 #[derive(Clone, Copy, Debug)]
 pub struct Group;
+/// Marker type for plain Typst text.
+#[derive(Clone, Copy, Debug)]
+pub struct Text;
+/// Marker type for Typst math.
+#[derive(Clone, Copy, Debug)]
+pub struct Math;
+/// Marker type for Typst code blocks.
+#[derive(Clone, Copy, Debug)]
+pub struct Code;
 
 /// The state of one object: its geometry, style and local transform.
 #[derive(Clone, Debug, PartialEq)]
@@ -170,6 +188,7 @@ pub struct ObjectState {
     /// Local affine transform.
     pub transform: Affine2,
     pub(crate) children: Vec<usize>,
+    pub(crate) glyphs: Vec<GlyphPath>,
 }
 
 impl ObjectState {
@@ -178,12 +197,14 @@ impl ObjectState {
         style: Style,
         transform: Affine2,
         children: Vec<usize>,
+        glyphs: Vec<GlyphPath>,
     ) -> Self {
         Self {
             geometry,
             style,
             transform,
             children,
+            glyphs,
         }
     }
 }
@@ -195,6 +216,7 @@ pub struct Shape<T> {
     pub(crate) style: Style,
     pub(crate) transform: Affine2,
     pub(crate) children: Vec<usize>,
+    pub(crate) glyphs: Vec<GlyphPath>,
     pub(crate) layout: Option<PendingLayout>,
     marker: PhantomData<fn() -> T>,
 }
@@ -206,6 +228,7 @@ impl<T> Shape<T> {
             style: Style::default(),
             transform: Affine2::IDENTITY,
             children: Vec::new(),
+            glyphs: Vec::new(),
             layout: None,
             marker: PhantomData,
         }
@@ -214,6 +237,9 @@ impl<T> Shape<T> {
     /// Sets the fill color.
     pub fn fill(mut self, color: Color) -> Self {
         self.style.fill = Some(color);
+        for glyph in &mut self.glyphs {
+            glyph.color = None;
+        }
         self
     }
 
@@ -278,7 +304,30 @@ impl<T> Shape<T> {
     }
 
     pub(crate) fn into_parts(self) -> (ObjectState, Option<PendingLayout>) {
-        let object = ObjectState::new(self.geometry, self.style, self.transform, self.children);
+        let object = ObjectState::new(
+            self.geometry,
+            self.style,
+            self.transform,
+            self.children,
+            self.glyphs,
+        );
         (object, self.layout)
+    }
+
+    pub(crate) fn from_text(geometry: BezPath, glyphs: Vec<GlyphPath>, fill: Color) -> Shape<T> {
+        let style = Style {
+            fill: Some(fill),
+            stroke: None,
+            ..Style::default()
+        };
+        Shape {
+            geometry,
+            style,
+            transform: Affine2::IDENTITY,
+            children: Vec::new(),
+            glyphs,
+            layout: None,
+            marker: PhantomData,
+        }
     }
 }

@@ -28,3 +28,15 @@
 - `next_to`, `align_to` and `arrange` are available both as `Shape` builders (for placement on `add`) and as `Scene` methods (for existing objects/groups). Directions are normalized. `arrange` spaces children along the dominant axis, centers them on the perpendicular axis, and preserves the group's center.
 - `Renderer::render(scene)` renders the final timeline state; `render_at(scene, t)` and `Scene::render_frame_at(t)` evaluate at an arbitrary time. MP4 rendering evaluates each frame at `frame_index / fps`.
 - The CLI's default `--duration` is the timeline duration (falling back to 1 second for a static scene).
+
+## Phase 3 (Text)
+
+- Scope: this commit implements Phase 3 only (Typst-backed `text`, `math`, `code`, glyph outlines to paths, `write`, and shape-matched `TransformMatchingTex`). Trackers, graphs, camera, 3D and preview are left for their phases.
+- `text`, `math` and `code(source, language)` are behind the `text` feature. Each builds a self-contained Typst document with zero page margin, bundled `typst-assets` fonts, white 48pt text/math or 32pt monospace code, compiles it with a minimal `World`, and walks the resulting `PagedDocument` frame.
+- Glyph outlines come from `ttf-parser::OutlineBuilder` on Typst's resolved `FontInstance`, become cubic `BezPath`s, are flipped from Typst's Y-down points into world Y-up, scaled at 50pt per world unit, and centered on the origin so layout handles behave like other centered shapes.
+- Typst vector items (for example fraction bars and radical overlines) are converted too: filled shapes become paths, and stroked lines/curves are expanded to filled triangles with `lyon` because `GlyphPath` renders as filled geometry.
+- Typst-provided per-glyph colors (including syntax highlighting) override the object fill; calling `.fill(color)` clears those overrides so the whole object takes the chosen color.
+- Layouts are cached in a global mutex keyed by the generated Typst source string (which includes the user source, kind and code language); the library/font book are initialized once. `text`/`math`/`code` return an empty shape if Typst reports a compile error rather than panicking.
+- `write` reveals glyph objects glyph-by-glyph and group children sequentially, falling back to arc-length `Create` for non-text geometry.
+- `TransformMatchingTex` matches source and target glyphs greedily by a normalized outline-shape signature (bounding-box center/scale and path commands), morphs matched pairs, and shrinks/fades unmatched glyphs. If either side has no glyphs it falls back to ordinary path morphing.
+- Extra dependencies behind `text`: `typst` (required), `typst-layout` (provides `PagedDocument`), `typst-assets` with `fonts` (bundled fonts), and `ttf-parser` (implements outline extraction against Typst's font faces).
