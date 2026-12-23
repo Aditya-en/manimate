@@ -28,3 +28,7 @@ winit = { version = "0.30", optional = true }
 [[example]]
 name = "text"
 required-features = ["text"]
+
+[[example]]
+name = "surface"
+required-features = ["three", "text"]

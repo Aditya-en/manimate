@@ -49,3 +49,13 @@
 - `Axes` and `NumberPlane` use data coordinates directly as world coordinates and expose `.shape()` to produce drawable `Shape<Axes>`/`Shape<NumberPlane>`. `plot(axes, f, x_range)` samples 256 points into a stroked curve, `area` closes the same samples down to y = 0 as a translucent filled shape, and `Axes::plot`/`axes.area` are convenience methods.
 - The 2D camera lives in `SceneState` as `Camera { center, frame_height }`. `Camera2d::centered` translates and scales the orthographic projection; width is derived from the config aspect ratio so zoom only changes vertical extent. `MovingCameraScene` is a type alias for `Scene` because one scene type already supports both.
 - No new dependencies were added in this phase.
+
+## Phase 5 (3D)
+
+- Scope: this commit implements Phase 5 only: `ThreeDScene`, `Camera3D`, `Mesh3D`, parametric `Surface`, `Axes3D`, `Object3D`, `rotate3d`, a depth-tested directional-light 3D pipeline, and the 2D overlay drawn over it. Everything 3D is behind the `three` feature.
+- `ThreeDScene` wraps the existing `Scene` so it reuses the pure timeline, 2D shapes, animations, output and CLI. `Scene` carries a feature-gated `ThreeDState` (meshes, transforms, camera) that is cloned and replayed with the rest of the scene state, preserving frame purity and seeking.
+- 3D meshes are triangle lists with unit normals. `Surface::new` samples a parametric function on a grid, builds two triangles per cell and computes smooth area-weighted normals. `Axes3D` builds three thin colored prism segments (red X, green Y, blue Z), using optional per-vertex colors on `Mesh3D` so one axes object can carry all three colors. `Mesh3D::new` computes normals; `with_normals` accepts explicit normals.
+- `rotate3d(object, axis, angle)` is a normal timeline animation that rotates a mesh about its local bounds center, with the pivot transformed to world space so sequential animations compose correctly.
+- `Camera3D` uses a right-handed view with a DirectX/WebGPU 0..1 depth convention via `glam::camera::rh::{view,proj::directx}`; the configurable `position`, `target`, `up` and `fov_y` feed a perspective projection with a 0.1..100 depth range.
+- The renderer keeps the existing 4x MSAA offscreen target, adds a 4x MSAA `Depth32Float` attachment, and renders the 3D pipeline first (depth write on, compare Less) with a directional Lambert light (`0.25` ambient + `0.75` diffuse). The 2D pipeline then draws into the same pass with depth compare Always and no depth write, so 2D labels always overlay the 3D layer. A second uniform buffer/bind group holds the 3D view-projection and light direction.
+- No new dependencies were added in this phase.

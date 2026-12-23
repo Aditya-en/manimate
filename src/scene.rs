@@ -8,6 +8,8 @@ use crate::anim::{Animation, TrackerValues, ValueTracker};
 use crate::layout::{self, Bounds, DEFAULT_BUFF, apply_pending, bounds_of};
 use crate::object::{AnyId, Group, Id, ObjectState, RedrawFn, Shape, Style};
 use crate::output::{Mp4Writer, write_png};
+#[cfg(feature = "three")]
+use crate::three::{Camera3D, Mesh3D, Mesh3DState, Object3D, ThreeDState};
 use crate::{Color, Error, Frame, Renderer, Result};
 
 /// Scene dimensions and frame settings.
@@ -84,6 +86,8 @@ pub struct SceneState {
     pub(crate) objects: Vec<ObjectState>,
     pub(crate) trackers: Vec<f32>,
     pub(crate) camera: Camera,
+    #[cfg(feature = "three")]
+    pub(crate) three: ThreeDState,
 }
 
 impl SceneState {
@@ -92,6 +96,8 @@ impl SceneState {
             objects,
             trackers,
             camera,
+            #[cfg(feature = "three")]
+            three: ThreeDState::default(),
         }
     }
 
@@ -113,6 +119,18 @@ impl SceneState {
     /// Returns the evaluated camera state.
     pub fn camera(&self) -> Camera {
         self.camera
+    }
+
+    /// Returns the evaluated 3D transform of a mesh by handle.
+    #[cfg(feature = "three")]
+    pub fn object3d_transform(&self, id: Object3D) -> Option<glam::Affine3A> {
+        self.three.meshes.get(id.index).map(|mesh| mesh.transform)
+    }
+
+    /// Returns the evaluated 3D camera.
+    #[cfg(feature = "three")]
+    pub fn camera3d(&self) -> Camera3D {
+        self.three.camera
     }
 
     pub(crate) fn object_at(&self, index: usize) -> Option<&ObjectState> {
@@ -142,6 +160,8 @@ pub struct Scene {
     trackers: Vec<f32>,
     timeline: Vec<TimelineEntry>,
     timeline_duration: f32,
+    #[cfg(feature = "three")]
+    three: ThreeDState,
 }
 
 impl Scene {
@@ -154,6 +174,8 @@ impl Scene {
             trackers: Vec::new(),
             timeline: Vec::new(),
             timeline_duration: 0.0,
+            #[cfg(feature = "three")]
+            three: ThreeDState::default(),
         }
     }
 
@@ -241,6 +263,29 @@ impl Scene {
         self.timeline_duration
     }
 
+    /// Adds a 3D mesh and returns a handle to it.
+    #[cfg(feature = "three")]
+    pub(crate) fn add_three_mesh(&mut self, mesh: Mesh3D) -> Object3D {
+        let index = self.three.meshes.len();
+        self.three.meshes.push(Mesh3DState {
+            mesh,
+            transform: glam::Affine3A::IDENTITY,
+        });
+        Object3D { index }
+    }
+
+    /// Sets the 3D camera.
+    #[cfg(feature = "three")]
+    pub(crate) fn set_camera3d(&mut self, camera: Camera3D) {
+        self.three.camera = camera;
+    }
+
+    /// Returns the 3D camera.
+    #[cfg(feature = "three")]
+    pub(crate) fn camera3d(&self) -> Camera3D {
+        self.three.camera
+    }
+
     /// Evaluates the scene's pure state at time `time`.
     pub fn evaluate(&self, time: f32) -> SceneState {
         let t = if time.is_finite() { time.max(0.0) } else { 0.0 };
@@ -252,6 +297,10 @@ impl Scene {
                 frame_height: self.config.frame_height,
             },
         );
+        #[cfg(feature = "three")]
+        {
+            state.three = self.three.clone();
+        }
         for entry in &self.timeline {
             if t < entry.start {
                 break;
@@ -283,14 +332,19 @@ impl Scene {
     }
 
     fn base_state(&self) -> SceneState {
-        SceneState::new(
+        let mut state = SceneState::new(
             self.objects.clone(),
             self.trackers.clone(),
             Camera {
                 center: Vec2::ZERO,
                 frame_height: self.config.frame_height,
             },
-        )
+        );
+        #[cfg(feature = "three")]
+        {
+            state.three = self.three.clone();
+        }
+        state
     }
 
     fn copy_transforms(&mut self, state: &SceneState) {

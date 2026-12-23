@@ -12,6 +12,8 @@ mod render;
 mod scene;
 #[cfg(feature = "text")]
 mod text;
+#[cfg(feature = "three")]
+mod three;
 
 pub use anim::{
     All, Animation, CameraAnimation, Create, Eased, Easing, FadeIn, FadeOut, Indicate, Rotate, Seq,
@@ -31,6 +33,8 @@ pub use render::{Frame, Renderer};
 pub use scene::{Camera, Config, MovingCameraScene, Scene, SceneState};
 #[cfg(feature = "text")]
 pub use text::{code, math, text};
+#[cfg(feature = "three")]
+pub use three::{Axes3D, Camera3D, Mesh3D, Object3D, Rotate3D, Surface, ThreeDScene, rotate3d};
 
 /// The Manim blue.
 pub const BLUE: Color = Color::BLUE;
@@ -109,6 +113,8 @@ pub mod prelude {
         polygon, rotate, seq, set_value, smooth, square, stagger, transform,
         transform_matching_tex, write, zoom_to,
     };
+    #[cfg(feature = "three")]
+    pub use crate::{Axes3D, Camera3D, Mesh3D, Object3D, Rotate3D, Surface, ThreeDScene, rotate3d};
     #[cfg(feature = "text")]
     pub use crate::{Code, Math, Text, code, math, text};
 }

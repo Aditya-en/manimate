@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use glam::Vec2;
+use glam::Vec3;
 use manimate::prelude::*;
 
 static GPU_LOCK: Mutex<()> = Mutex::new(());
@@ -314,6 +315,37 @@ fn camera_pan_and_zoom_affect_rendered_frame() -> Result<()> {
     assert!(
         zoom_count > base_count * 2,
         "zoom should enlarge circle: {base_count} vs {zoom_count}"
+    );
+    Ok(())
+}
+
+#[cfg(feature = "three")]
+#[test]
+fn three_d_overlay_is_drawn_on_top_of_shaded_surface() -> Result<()> {
+    let _guard = gpu_lock();
+    let mut scene = ThreeDScene::new(Config::new(320, 180));
+    scene.add_surface(Surface::new(
+        |u, v| Vec3::new(u, v, 0.0),
+        (-2.5, 2.5),
+        (-2.5, 2.5),
+        (12, 12),
+    ));
+    scene.add(square(1.2).fill(RED));
+    let frame = scene.render_frame()?;
+    let center = frame.pixel(160, 90).expect("center pixel");
+    assert!(
+        center[0] > center[1] + 100 && center[0] > center[2] + 100,
+        "2D overlay should cover the 3D surface: {center:?}"
+    );
+    let mut blue_pixels = 0usize;
+    for pixel in frame.rgba.as_chunks::<4>().0 {
+        if u16::from(pixel[2]) > u16::from(pixel[0]) + 10 {
+            blue_pixels += 1;
+        }
+    }
+    assert!(
+        blue_pixels > 500,
+        "surface should be visible around overlay: {blue_pixels}"
     );
     Ok(())
 }

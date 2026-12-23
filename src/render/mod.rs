@@ -1,6 +1,9 @@
 mod camera;
+mod gpu;
 mod pipeline;
 mod tess;
+#[cfg(feature = "three")]
+mod three;
 
 pub use pipeline::Renderer;
 
