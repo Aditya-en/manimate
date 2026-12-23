@@ -279,7 +279,7 @@ fn stroke_path(path: &BezPath, width: f32) -> Option<BezPath> {
     let mut output = BuffersBuilder::new(&mut buffers, |vertex: StrokeVertex| vertex.position());
     let options = StrokeOptions::default()
         .with_line_width(width)
-        .with_tolerance(0.05);
+        .with_tolerance(0.02);
     StrokeTessellator::new()
         .tessellate_path(&lyon_path, &options, &mut output)
         .ok()?;

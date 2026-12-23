@@ -19,6 +19,7 @@ pub(crate) struct MeshKey {
     fill: bool,
     stroke: bool,
     stroke_width_bits: u32,
+    tolerance_bucket: i32,
 }
 
 /// One color-unaware tessellated part (fill or stroke).
@@ -39,6 +40,7 @@ static HITS: AtomicU64 = AtomicU64::new(0);
 static MISSES: AtomicU64 = AtomicU64::new(0);
 
 const CACHE_LIMIT: usize = 8192;
+const TOLERANCE_STEPS_PER_OCTAVE: f32 = 4.0;
 
 /// Computes a deterministic FNV-1a hash over a Bezier path.
 pub(crate) fn geometry_hash(path: &BezPath) -> u64 {
@@ -107,8 +109,14 @@ pub(crate) fn template(geometry: &BezPath, key: MeshKey) -> Result<Arc<TessTempl
     Ok(built)
 }
 
-/// Builds the cache key from geometry, fill/stroke presence and stroke width.
-pub(crate) fn key(geometry: &BezPath, fill: bool, stroke: bool, stroke_width: f32) -> MeshKey {
+/// Builds the cache key from geometry, stroke settings and flattening tolerance.
+pub(crate) fn key(
+    geometry: &BezPath,
+    fill: bool,
+    stroke: bool,
+    stroke_width: f32,
+    tolerance: f32,
+) -> MeshKey {
     MeshKey {
         geometry_hash: geometry_hash(geometry),
         fill,
@@ -118,7 +126,21 @@ pub(crate) fn key(geometry: &BezPath, fill: bool, stroke: bool, stroke_width: f3
         } else {
             0
         },
+        tolerance_bucket: tolerance_bucket(tolerance),
     }
+}
+
+fn tolerance_bucket(tolerance: f32) -> i32 {
+    let tolerance = if tolerance.is_finite() && tolerance > 0.0 {
+        tolerance
+    } else {
+        1.0
+    };
+    (tolerance.log2() * TOLERANCE_STEPS_PER_OCTAVE).floor() as i32
+}
+
+fn bucket_tolerance(bucket: i32) -> f32 {
+    2.0_f32.powf(bucket as f32 / TOLERANCE_STEPS_PER_OCTAVE)
 }
 
 /// Returns `(hits, misses)` for cache testing.
@@ -175,13 +197,15 @@ fn build_template(geometry: &BezPath, key: MeshKey) -> Result<TessTemplate> {
         });
     }
     let path = to_lyon_path(geometry);
+    let tolerance = bucket_tolerance(key.tolerance_bucket);
     let fill = if key.fill {
         let mut buffers: VertexBuffers<Vertex, u32> = VertexBuffers::new();
         let mut builder = BuffersBuilder::new(&mut buffers, |vertex: FillVertex| Vertex {
             position: [vertex.position().x, vertex.position().y],
             color: [1.0, 1.0, 1.0, 1.0],
         });
-        FillTessellator::new().tessellate_path(&path, &FillOptions::default(), &mut builder)?;
+        let options = FillOptions::non_zero().with_tolerance(tolerance);
+        FillTessellator::new().tessellate_path(&path, &options, &mut builder)?;
         Some(MeshPart {
             vertices: buffers.vertices,
             indices: buffers.indices,
@@ -198,7 +222,7 @@ fn build_template(geometry: &BezPath, key: MeshKey) -> Result<TessTemplate> {
         });
         let options = StrokeOptions::default()
             .with_line_width(stroke_width)
-            .with_tolerance(0.001);
+            .with_tolerance(tolerance);
         StrokeTessellator::new().tessellate_path(&path, &options, &mut builder)?;
         Some(MeshPart {
             vertices: buffers.vertices,

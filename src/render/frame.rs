@@ -24,17 +24,22 @@ pub(crate) fn prepare_frame(scene: &Scene, config: &Config, time: f32) -> Result
     let state = scene.evaluate(time);
     let evaluate_time = evaluate_start.elapsed();
 
-    let tessellate_start = Instant::now();
-    let mesh = tessellate_state(&state)?;
-    #[cfg(feature = "three")]
-    let three_mesh = tessellate_three(&state);
-    let tessellate_time = tessellate_start.elapsed();
-
     let camera_state = state.camera();
     let frame_height = camera_state.frame_height;
     let frame_width = frame_height * config.width as f32 / config.height as f32;
     let camera = Camera2d::centered(camera_state.center, frame_width, frame_height);
     let matrix_2d = camera.view_proj().to_cols_array();
+    let pixels_per_world = if frame_height.is_finite() && frame_height > 0.0 {
+        config.height as f32 / frame_height
+    } else {
+        1.0
+    };
+
+    let tessellate_start = Instant::now();
+    let mesh = tessellate_state(&state, pixels_per_world)?;
+    #[cfg(feature = "three")]
+    let three_mesh = tessellate_three(&state);
+    let tessellate_time = tessellate_start.elapsed();
 
     #[cfg(feature = "three")]
     let matrix_3d = {

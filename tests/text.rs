@@ -1,6 +1,94 @@
 #![cfg(feature = "text")]
 
+use std::fs::File;
+use std::io::{BufReader, BufWriter};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use glam::{Affine2, Vec2};
 use manimate::prelude::*;
+
+static GPU_LOCK: Mutex<()> = Mutex::new(());
+
+fn gpu_lock() -> MutexGuard<'static, ()> {
+    GPU_LOCK.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn decode_png(path: &Path) -> Result<Frame> {
+    let decoder = png::Decoder::new(BufReader::new(File::open(path)?));
+    let mut reader = decoder.read_info()?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or_else(|| Error::InvalidInput("PNG has no output size".into()))?;
+    let mut buffer = vec![0u8; size];
+    let info = reader.next_frame(&mut buffer)?;
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return Err(Error::InvalidInput("golden PNG must be 8-bit RGBA".into()));
+    }
+    buffer.truncate((info.width * info.height * 4) as usize);
+    Ok(Frame {
+        width: info.width,
+        height: info.height,
+        rgba: buffer,
+    })
+}
+
+fn assert_frames_close(actual: &Frame, expected: &Frame, channel_tolerance: u8) -> Result<()> {
+    if actual.width != expected.width || actual.height != expected.height {
+        return Err(Error::InvalidInput(format!(
+            "frame dimensions differ: {}x{} vs {}x{}",
+            actual.width, actual.height, expected.width, expected.height
+        )));
+    }
+    let mut differing_pixels = 0usize;
+    for (a, e) in actual
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.rgba.as_chunks::<4>().0.iter())
+    {
+        if a.iter()
+            .zip(e)
+            .any(|(a, e)| a.abs_diff(*e) > channel_tolerance)
+        {
+            differing_pixels += 1;
+        }
+    }
+    let total_pixels = (actual.width * actual.height) as usize;
+    if differing_pixels as f64 / total_pixels as f64 > 0.005 {
+        return Err(Error::InvalidInput(format!(
+            "{differing_pixels} of {total_pixels} pixels differ by more than {channel_tolerance}"
+        )));
+    }
+    Ok(())
+}
+
+fn golden_path(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden")
+        .join(name)
+}
+
+fn write_golden(path: &Path, frame: &Frame) -> Result<()> {
+    let file = File::create(path)?;
+    let mut encoder = png::Encoder::new(BufWriter::new(file), frame.width, frame.height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&frame.rgba)?;
+    Ok(())
+}
+
+fn assert_golden(name: &str, frame: &Frame) -> Result<()> {
+    let path = golden_path(name);
+    if std::env::var_os("MANIMATE_UPDATE_GOLDENS").is_some() {
+        write_golden(&path, frame)?;
+        return Ok(());
+    }
+    let expected = decode_png(&path)?;
+    assert_frames_close(frame, &expected, 8)
+}
 
 #[test]
 fn text_math_and_code_layout_to_centered_paths() -> Result<()> {
@@ -97,4 +185,49 @@ fn text_constructor_is_cached_deterministically() -> Result<()> {
         second_state.object(b).expect("second").geometry
     );
     Ok(())
+}
+
+#[test]
+fn golden_text_glyphs_at_small_and_large_sizes() -> Result<()> {
+    let _guard = gpu_lock();
+    let mut scene = Scene::new(Config::new(1280, 720));
+    let content = "e 0 8 ( ) @ &";
+    scene.add(text(content).transform(
+        Affine2::from_translation(Vec2::new(0.0, 1.8)) * Affine2::from_scale(Vec2::splat(0.4)),
+    ));
+    scene.add(text(content).transform(
+        Affine2::from_translation(Vec2::new(0.0, -1.8)) * Affine2::from_scale(Vec2::splat(1.2)),
+    ));
+    let frame = scene.render_frame()?;
+    assert_golden("text_glyphs_small_large.png", &frame)
+}
+
+#[test]
+fn golden_text_glyphs_with_camera_zoom() -> Result<()> {
+    let _guard = gpu_lock();
+    let mut scene = MovingCameraScene::new(Config::new(960, 540));
+    scene.add(text("e 0 8 ( ) @ &").transform(Affine2::from_scale(Vec2::splat(0.6))));
+    scene.play(zoom_to(2.5).secs(1.0));
+    let frame = scene.render_frame()?;
+    assert_golden("text_zoom.png", &frame)
+}
+
+#[test]
+fn golden_text_mid_write() -> Result<()> {
+    let _guard = gpu_lock();
+    let mut scene = Scene::new(Config::new(960, 540));
+    let equation = scene.add(math("e^(i pi) + 1 = 0"));
+    scene.play(write(equation).secs(1.0));
+    let frame = scene.render_frame_at(0.45)?;
+    assert_golden("text_mid_write.png", &frame)
+}
+
+#[test]
+fn golden_text_mid_morph() -> Result<()> {
+    let _guard = gpu_lock();
+    let mut scene = Scene::new(Config::new(960, 540));
+    let equation = scene.add(math("e^(i pi) + 1 = 0"));
+    scene.play(transform_matching_tex(equation, math("e^(i pi) = -1")).secs(2.0));
+    let frame = scene.render_frame_at(1.0)?;
+    assert_golden("text_mid_morph.png", &frame)
 }

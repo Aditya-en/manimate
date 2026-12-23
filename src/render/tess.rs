@@ -41,8 +41,10 @@ impl Mesh {
     }
 }
 
-/// Tessellates all visible objects in a scene state in painter's order.
-pub(crate) fn tessellate_state(state: &SceneState) -> Result<Mesh> {
+const TARGET_PIXEL_TOLERANCE: f32 = 0.2;
+
+/// Tessellates all visible objects in painter's order at the given world-to-pixel scale.
+pub(crate) fn tessellate_state(state: &SceneState, pixels_per_world: f32) -> Result<Mesh> {
     let count = state.objects.len();
     let mut is_child = vec![false; count];
     for object in &state.objects {
@@ -59,7 +61,14 @@ pub(crate) fn tessellate_state(state: &SceneState) -> Result<Mesh> {
 
     let mut mesh = Mesh::new();
     for index in roots {
-        tessellate_node(state, index, Affine2::IDENTITY, 1.0, &mut mesh)?;
+        tessellate_node(
+            state,
+            index,
+            Affine2::IDENTITY,
+            1.0,
+            pixels_per_world,
+            &mut mesh,
+        )?;
     }
     Ok(mesh)
 }
@@ -69,6 +78,7 @@ fn tessellate_node(
     index: usize,
     parent_transform: Affine2,
     parent_opacity: f32,
+    pixels_per_world: f32,
     mesh: &mut Mesh,
 ) -> Result<()> {
     let Some(object) = state.object_at(index) else {
@@ -81,7 +91,14 @@ fn tessellate_node(
     let transform = parent_transform * object.transform;
     if object.glyphs.is_empty() {
         if object.geometry.iter().next().is_some() {
-            tessellate_geometry(&object.geometry, object.style, transform, opacity, mesh)?;
+            tessellate_geometry(
+                &object.geometry,
+                object.style,
+                transform,
+                opacity,
+                pixels_per_world,
+                mesh,
+            )?;
         }
     } else {
         for glyph in &object.glyphs {
@@ -92,11 +109,18 @@ fn tessellate_node(
             if let Some(color) = glyph.color {
                 style.fill = Some(color);
             }
-            tessellate_geometry(&glyph.geometry, style, transform, opacity, mesh)?;
+            tessellate_geometry(
+                &glyph.geometry,
+                style,
+                transform,
+                opacity,
+                pixels_per_world,
+                mesh,
+            )?;
         }
     }
     for &child in &object.children {
-        tessellate_node(state, child, transform, opacity, mesh)?;
+        tessellate_node(state, child, transform, opacity, pixels_per_world, mesh)?;
     }
     Ok(())
 }
@@ -106,11 +130,19 @@ fn tessellate_geometry(
     style: Style,
     transform: Affine2,
     opacity: f32,
+    pixels_per_world: f32,
     mesh: &mut Mesh,
 ) -> Result<()> {
     let has_fill = style.fill.is_some();
     let has_stroke = style.stroke.is_some() && style.stroke_width > 0.0;
-    let key = cache::key(geometry, has_fill, has_stroke, style.stroke_width);
+    let tolerance = local_tolerance(pixels_per_world, transform);
+    let key = cache::key(
+        geometry,
+        has_fill,
+        has_stroke,
+        style.stroke_width,
+        tolerance,
+    );
     let template = cache::template(geometry, key)?;
     if let Some(color) = style.fill
         && let Some(part) = &template.fill
@@ -123,6 +155,20 @@ fn tessellate_geometry(
         append_part(mesh, part, transform, color, opacity);
     }
     Ok(())
+}
+
+fn local_tolerance(pixels_per_world: f32, transform: Affine2) -> f32 {
+    let local_scale = transform
+        .matrix2
+        .x_axis
+        .length()
+        .max(transform.matrix2.y_axis.length());
+    let pixels_per_local = pixels_per_world * local_scale;
+    if pixels_per_local.is_finite() && pixels_per_local > 0.0 {
+        TARGET_PIXEL_TOLERANCE / pixels_per_local
+    } else {
+        TARGET_PIXEL_TOLERANCE
+    }
 }
 
 fn append_part(mesh: &mut Mesh, part: &MeshPart, transform: Affine2, color: Color, opacity: f32) {
@@ -156,7 +202,8 @@ mod tests {
         geometry.curve_to((-2.53, 0.41), (-0.9, 2.31), (1.7, 0.77));
         geometry.close_path();
         let fill_vertices = {
-            let template = cache::template(&geometry, cache::key(&geometry, true, false, 0.0))?;
+            let template =
+                cache::template(&geometry, cache::key(&geometry, true, false, 0.0, 0.002))?;
             template.fill.as_ref().map_or(0, |part| part.vertices.len())
         };
         let mut mesh = Mesh::new();
@@ -166,7 +213,7 @@ mod tests {
             stroke: None,
             ..Style::default()
         };
-        tessellate_geometry(&geometry, red, Affine2::IDENTITY, 1.0, &mut mesh)?;
+        tessellate_geometry(&geometry, red, Affine2::IDENTITY, 1.0, 90.0, &mut mesh)?;
         let after_first = cache::stats();
         assert_eq!(after_first.0, before.0);
         assert_eq!(after_first.1, before.1 + 1);
@@ -177,11 +224,16 @@ mod tests {
             ..Style::default()
         };
         let transform = Affine2::from_translation(Vec2::new(1.5, -2.0));
-        tessellate_geometry(&geometry, blue, transform, 0.5, &mut mesh)?;
+        tessellate_geometry(&geometry, blue, transform, 0.5, 90.0, &mut mesh)?;
         let after_second = cache::stats();
         assert_eq!(after_second.1, after_first.1);
         assert_eq!(after_second.0, after_first.0 + 1);
         assert_eq!(mesh.vertices.len(), fill_vertices * 2);
+
+        let scaled = Affine2::from_scale(Vec2::splat(2.0));
+        tessellate_geometry(&geometry, red, scaled, 1.0, 90.0, &mut mesh)?;
+        let after_third = cache::stats();
+        assert_eq!(after_third.1, after_second.1 + 1);
         Ok(())
     }
 }
