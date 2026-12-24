@@ -11,22 +11,22 @@ closures, and includes 2D graphs, a moving camera, basic 3D scenes, and an inter
 
 ### What is a derivative?
 
-<video controls loop muted playsinline src="https://github.com/user-attachments/assets/8182ded8-6c21-4694-aecf-86773abb341b"></video>
+![Derivative explainer](assets/derivative.gif)
 
-![Derivative explainer preview](assets/derivative.png)
+![Derivative explainer screenshot](assets/derivative.png)
 
-[Watch the derivative explainer (MP4)](assets/derivative.mp4) · [Example source](examples/derivative.rs)
+[Watch the full-quality MP4](assets/derivative.mp4) · [Example source](examples/derivative.rs)
 
 The scene shows a secant line through `x = 1` and `x = 1 + h`, sweeps `h` toward zero while
 displaying the live height and slope, and derives `f'(1) = 2` through a limit.
 
 ### Can circles draw a square?
 
-<video controls loop muted playsinline src="https://github.com/user-attachments/assets/ba2c9dd0-bfb4-4cf2-858f-300865b8ca3f"></video>
+![Fourier series explainer](assets/fourier.gif)
 
-![Fourier series preview](assets/fourier.png)
+![Fourier series screenshot](assets/fourier.png)
 
-[Watch the Fourier series explainer (MP4)](assets/fourier.mp4) · [Example source](examples/fourier.rs)
+[Watch the full-quality MP4](assets/fourier.mp4) · [Example source](examples/fourier.rs)
 
 Rotating epicycles build up the Fourier series for a square wave, showing how the partial sums
 overshoot at the discontinuities (the Gibbs phenomenon).
