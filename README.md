@@ -9,16 +9,27 @@ closures, and includes 2D graphs, a moving camera, basic 3D scenes, and an inter
 
 ## Demo
 
-A derivative explainer generated entirely with `manimate` and the public API:
+### What is a derivative?
 
-<video controls muted loop playsinline poster="assets/derivative.png" width="100%">
-  <source src="assets/derivative.mp4" type="video/mp4">
-</video>
+<video controls loop muted playsinline src="https://github.com/user-attachments/assets/8182ded8-6c21-4694-aecf-86773abb341b"></video>
+
+![Derivative explainer preview](assets/derivative.png)
 
 [Watch the derivative explainer (MP4)](assets/derivative.mp4) · [Example source](examples/derivative.rs)
 
 The scene shows a secant line through `x = 1` and `x = 1 + h`, sweeps `h` toward zero while
 displaying the live height and slope, and derives `f'(1) = 2` through a limit.
+
+### Can circles draw a square?
+
+<video controls loop muted playsinline src="https://github.com/user-attachments/assets/ba2c9dd0-bfb4-4cf2-858f-300865b8ca3f"></video>
+
+![Fourier series preview](assets/fourier.png)
+
+[Watch the Fourier series explainer (MP4)](assets/fourier.mp4) · [Example source](examples/fourier.rs)
+
+Rotating epicycles build up the Fourier series for a square wave, showing how the partial sums
+overshoot at the discontinuities (the Gibbs phenomenon).
 
 ## Features
 
@@ -111,8 +122,9 @@ rendering is also available through `render_frame`, `render_frame_at`, `render_t
 ## Examples
 
 ```bash
-# Rendered derivative explainer (1920x1080, 60 fps)
+# Rendered demo videos (1920x1080, 60 fps)
 cargo run --release --example derivative --features text -- --mp4 assets/derivative.mp4
+cargo run --release --example fourier --features text -- --mp4 assets/fourier.mp4
 
 # Text, math, and glyph morphing
 cargo run --release --example text --features text -- --mp4 out/text.mp4
