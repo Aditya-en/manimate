@@ -142,6 +142,13 @@ impl SceneState {
     }
 }
 
+#[derive(Clone, Copy)]
+enum IntroVisibility {
+    Unseen,
+    Visible,
+    Hidden(f32),
+}
+
 struct TimelineEntry {
     start: f32,
     end: f32,
@@ -160,6 +167,7 @@ pub struct Scene {
     trackers: Vec<f32>,
     timeline: Vec<TimelineEntry>,
     timeline_duration: f32,
+    visibility: Vec<IntroVisibility>,
     #[cfg(feature = "three")]
     three: ThreeDState,
 }
@@ -174,6 +182,7 @@ impl Scene {
             trackers: Vec::new(),
             timeline: Vec::new(),
             timeline_duration: 0.0,
+            visibility: Vec::new(),
             #[cfg(feature = "three")]
             three: ThreeDState::default(),
         }
@@ -210,6 +219,7 @@ impl Scene {
         let index = self.objects.len();
         self.objects.push(object);
         self.redraws.push(redraw);
+        self.visibility.push(IntroVisibility::Unseen);
         Id::new(index)
     }
 
@@ -230,6 +240,7 @@ impl Scene {
         let index = self.objects.len();
         self.objects.push(object);
         self.redraws.push(None);
+        self.visibility.push(IntroVisibility::Unseen);
         Id::new(index)
     }
 
@@ -243,6 +254,29 @@ impl Scene {
         };
         let start = self.timeline_duration;
         let end = start + duration;
+        let mut events = animation.intro_targets();
+        events.sort_by(|a, b| {
+            a.1.total_cmp(&b.1)
+                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| a.0.index.cmp(&b.0.index))
+        });
+        let mut first_for_object: Vec<(crate::object::AnyId, f32, bool)> = Vec::new();
+        for (id, offset, intro) in events {
+            if !first_for_object.iter().any(|event| event.0 == id) {
+                first_for_object.push((id, offset, intro));
+            }
+        }
+        for (id, offset, intro) in first_for_object {
+            if let Some(slot) = self.visibility.get_mut(id.index)
+                && matches!(slot, IntroVisibility::Unseen)
+            {
+                *slot = if intro {
+                    IntroVisibility::Hidden(start + duration * offset)
+                } else {
+                    IntroVisibility::Visible
+                };
+            }
+        }
         self.timeline.push(TimelineEntry {
             start,
             end,
@@ -289,36 +323,22 @@ impl Scene {
     /// Evaluates the scene's pure state at time `time`.
     pub fn evaluate(&self, time: f32) -> SceneState {
         let t = if time.is_finite() { time.max(0.0) } else { 0.0 };
-        let mut state = SceneState::new(
-            self.objects.clone(),
-            self.trackers.clone(),
-            Camera {
-                center: Vec2::ZERO,
-                frame_height: self.config.frame_height,
-            },
-        );
+        let camera = Camera {
+            center: Vec2::ZERO,
+            frame_height: self.config.frame_height,
+        };
+        let mut tracker_state =
+            SceneState::new(self.objects.clone(), self.trackers.clone(), camera);
         #[cfg(feature = "three")]
         {
-            state.three = self.three.clone();
+            tracker_state.three = self.three.clone();
         }
-        for entry in &self.timeline {
-            if t < entry.start {
-                break;
-            }
-            let progress = if entry.end <= entry.start {
-                1.0
-            } else {
-                ((t - entry.start) / (entry.end - entry.start)).clamp(0.0, 1.0)
-            };
-            entry.animation.apply(&mut state, progress);
-            if progress < 1.0 {
-                break;
-            }
-        }
+        self.apply_timeline(&mut tracker_state, t);
+        let final_trackers = tracker_state.trackers;
         let values = TrackerValues {
-            values: &state.trackers,
+            values: &final_trackers,
         };
-        let objects = &mut state.objects;
+        let mut objects = self.objects.clone();
         for (index, redraw) in self.redraws.iter().enumerate() {
             if let Some(redraw) = redraw {
                 let shape = (redraw.0)(&values);
@@ -328,7 +348,38 @@ impl Scene {
                 }
             }
         }
+        let mut state = SceneState::new(objects, self.trackers.clone(), camera);
+        #[cfg(feature = "three")]
+        {
+            state.three = self.three.clone();
+        }
+        self.apply_timeline(&mut state, t);
+        for (index, visibility) in self.visibility.iter().enumerate() {
+            if let IntroVisibility::Hidden(until) = *visibility
+                && t < until
+                && let Some(object) = state.object_at_mut(index)
+            {
+                object.style.opacity = 0.0;
+            }
+        }
         state
+    }
+
+    fn apply_timeline(&self, state: &mut SceneState, t: f32) {
+        for entry in &self.timeline {
+            if t < entry.start {
+                break;
+            }
+            let progress = if entry.end <= entry.start {
+                1.0
+            } else {
+                ((t - entry.start) / (entry.end - entry.start)).clamp(0.0, 1.0)
+            };
+            entry.animation.apply(state, progress);
+            if progress < 1.0 {
+                break;
+            }
+        }
     }
 
     fn base_state(&self) -> SceneState {
@@ -463,17 +514,15 @@ impl Scene {
     /// Use `--png <PATH>` and/or `--mp4 <PATH>` to choose outputs, or
     /// `--preview` to open the interactive preview window. Without an output
     /// flag, an MP4 is written next to the executable's current name.
-    /// `--duration` defaults to the scene's timeline duration, or 1 second if
-    /// the scene is static. `--stats` prints timing totals per output.
+    /// MP4 output length is the scene's timeline duration, or 1 second if the
+    /// scene is static. `--stats` prints timing totals per output.
     pub fn run(&self) -> Result<()> {
         let cli = Cli::parse();
-        let duration = cli.duration.unwrap_or({
-            if self.timeline_duration > 0.0 {
-                self.timeline_duration
-            } else {
-                1.0
-            }
-        });
+        let duration = if self.timeline_duration > 0.0 {
+            self.timeline_duration
+        } else {
+            1.0
+        };
         let mut rendered = false;
         if cli.preview {
             #[cfg(feature = "preview")]
@@ -528,9 +577,6 @@ struct Cli {
     /// Write an MP4 video to this path.
     #[arg(long)]
     mp4: Option<PathBuf>,
-    /// MP4 duration in seconds; defaults to the timeline duration.
-    #[arg(long)]
-    duration: Option<f32>,
     /// Open the interactive preview window.
     #[arg(long)]
     preview: bool,
@@ -558,4 +604,15 @@ fn ensure_parent_dir(path: &Path) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_has_no_duration_flag() {
+        assert!(Cli::try_parse_from(["manimate", "--duration", "2"]).is_err());
+        assert!(Cli::try_parse_from(["manimate", "--mp4", "out.mp4"]).is_ok());
+    }
 }

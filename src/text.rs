@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
 use kurbo::BezPath;
@@ -9,9 +8,73 @@ mod typst;
 
 use typst::{Layout, compile_layout};
 
-fn cache() -> &'static Mutex<HashMap<String, Layout>> {
-    static CACHE: LazyLock<Mutex<HashMap<String, Layout>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
+const CACHE_CAPACITY: usize = 32;
+
+struct CacheEntry {
+    source: String,
+    layout: Layout,
+    used: u64,
+}
+
+struct LayoutCache {
+    entries: Vec<CacheEntry>,
+    tick: u64,
+    capacity: usize,
+}
+
+impl LayoutCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            entries: Vec::new(),
+            tick: 0,
+            capacity: capacity.max(1),
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn get(&mut self, source: &str) -> Option<Layout> {
+        self.tick += 1;
+        let tick = self.tick;
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.source == source)?;
+        entry.used = tick;
+        Some(entry.layout.clone())
+    }
+
+    fn insert(&mut self, source: String, layout: Layout) {
+        self.tick += 1;
+        let tick = self.tick;
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.source == source) {
+            entry.layout = layout;
+            entry.used = tick;
+            return;
+        }
+        if self.entries.len() >= self.capacity
+            && let Some((index, _)) = self
+                .entries
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, entry)| entry.used)
+        {
+            self.entries.remove(index);
+        }
+        self.entries.push(CacheEntry {
+            source,
+            layout,
+            used: tick,
+        });
+    }
+}
+
+fn cache() -> &'static Mutex<LayoutCache> {
+    static CACHE: LazyLock<Mutex<LayoutCache>> =
+        LazyLock::new(|| Mutex::new(LayoutCache::new(CACHE_CAPACITY)));
     &CACHE
 }
 
@@ -22,10 +85,10 @@ fn shape_from_source<T>(source: &str) -> Shape<T> {
 }
 
 fn compile_shape<T>(source: &str, build: impl Fn(&Layout) -> Shape<T>) -> Shape<T> {
-    if let Ok(guard) = cache().lock()
+    if let Ok(mut guard) = cache().lock()
         && let Some(layout) = guard.get(source)
     {
-        return build(layout);
+        return build(&layout);
     }
     let layout = match compile_layout(source) {
         Ok(layout) => layout,
@@ -82,4 +145,44 @@ pub fn code(source: &str, language: &str) -> Shape<Code> {
         typst_string(source)
     );
     shape_from_source(&typst_source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_cache_stays_bounded_for_changing_readouts() {
+        for value in 0..(CACHE_CAPACITY * 3) {
+            let _ = text(&format!("value = {value}"));
+        }
+        let guard = cache().lock().expect("cache lock");
+        assert_eq!(guard.len(), CACHE_CAPACITY);
+        drop(guard);
+        let mut cache = LayoutCache::new(2);
+        cache.insert(
+            "old".into(),
+            Layout {
+                glyphs: Vec::new(),
+                geometry: BezPath::new(),
+            },
+        );
+        cache.insert(
+            "recent".into(),
+            Layout {
+                glyphs: Vec::new(),
+                geometry: BezPath::new(),
+            },
+        );
+        assert!(cache.get("old").is_some());
+        cache.insert(
+            "new".into(),
+            Layout {
+                glyphs: Vec::new(),
+                geometry: BezPath::new(),
+            },
+        );
+        assert!(cache.get("recent").is_none());
+        assert!(cache.get("old").is_some());
+    }
 }

@@ -33,3 +33,11 @@ required-features = ["text"]
 [[example]]
 name = "surface"
 required-features = ["three", "text"]
+
+[[example]]
+name = "derivative"
+required-features = ["text"]
+
+[[example]]
+name = "first_frame"
+required-features = ["text"]

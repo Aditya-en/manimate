@@ -115,6 +115,10 @@ impl Animation for Create {
     fn apply(&self, state: &mut SceneState, progress: f32) {
         apply_create(state, self.id.index, progress.clamp(0.0, 1.0));
     }
+
+    fn intro_targets(&self) -> Vec<(AnyId, f32, bool)> {
+        vec![(self.id, 0.0, true)]
+    }
 }
 
 /// Writes text glyph by glyph, or reveals shapes like [`Create`].
@@ -134,6 +138,10 @@ impl Animation for Write {
 
     fn apply(&self, state: &mut SceneState, progress: f32) {
         apply_write(state, self.id.index, progress.clamp(0.0, 1.0));
+    }
+
+    fn intro_targets(&self) -> Vec<(AnyId, f32, bool)> {
+        vec![(self.id, 0.0, true)]
     }
 }
 
@@ -159,6 +167,10 @@ impl Animation for FadeIn {
             object.style.opacity = start_opacity * progress;
         }
     }
+
+    fn intro_targets(&self) -> Vec<(AnyId, f32, bool)> {
+        vec![(self.id, 0.0, true)]
+    }
 }
 
 /// Fades an object out to transparent.
@@ -182,5 +194,9 @@ impl Animation for FadeOut {
             let start_opacity = object.style.opacity;
             object.style.opacity = start_opacity * (1.0 - progress);
         }
+    }
+
+    fn intro_targets(&self) -> Vec<(AnyId, f32, bool)> {
+        vec![(self.id, 0.0, false)]
     }
 }

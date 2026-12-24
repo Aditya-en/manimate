@@ -231,3 +231,30 @@ fn golden_text_mid_morph() -> Result<()> {
     let frame = scene.render_frame_at(1.0)?;
     assert_golden("text_mid_morph.png", &frame)
 }
+
+#[test]
+fn scale_resizes_text() {
+    let mut scene = Scene::new(Config::new(100, 100));
+    let unscaled = scene.add(text("scale me"));
+    let scaled = scene.add(text("scale me").scale(0.5));
+    let state = scene.evaluate(0.0);
+    let a = state.bounds(unscaled).expect("unscaled bounds");
+    let b = state.bounds(scaled).expect("scaled bounds");
+    assert!((b.width() * 2.0 - a.width()).abs() < 1e-3);
+    assert!((b.height() * 2.0 - a.height()).abs() < 1e-3);
+}
+
+#[test]
+fn tick_labels_are_placed_inside_placed_axes() {
+    let axes = Axes::new((-2.0, 2.0), (-2.0, 2.0)).place(Vec2::new(1.0, -1.0), Vec2::new(4.0, 4.0));
+    let labels = axes.tick_labels();
+    assert!(!labels.is_empty());
+    let mut scene = Scene::new(Config::new(200, 200));
+    for label in labels {
+        let id = scene.add(label);
+        let bounds = scene.evaluate(0.0).bounds(id).expect("label bounds");
+        assert!(bounds.min.x.is_finite() && bounds.max.y.is_finite());
+        assert!(bounds.min.x >= -1.8 && bounds.max.x <= 3.8);
+        assert!(bounds.min.y >= -3.8 && bounds.max.y <= 1.8);
+    }
+}

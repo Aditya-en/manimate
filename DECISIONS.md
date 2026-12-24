@@ -78,3 +78,13 @@
 
 - Root cause: text glyphs were flattened by lyon with fixed-scale tolerances and the default `EvenOdd` fill rule; the mesh cache key ignored tolerance, so coarse glyph meshes were reused across scales and camera zoom. Curved outlines (`e`, `0`, parentheses, `@`, `&`) lost segments or filled incorrectly. Glyph outline conversion (quadratics, contour closing, subpath order) was already correct.
 - Fix: fill tessellation now uses `FillOptions::non_zero()`; fill and stroke tolerance is derived per object from the target pixel error (`0.2` output px divided by the object's local-to-world max scale and camera `pixels_per_world`), and the cache key includes a quantized tolerance bucket so scaled/zoomed objects tessellate at their effective resolution. Text stroke tessellation tolerance tightened to 0.02. Added golden tests for small/large glyphs, camera zoom, mid-write, and mid-morph.
+
+
+## Follow-up: intro visibility, redraw layering, cache bound, scaling, placed axes
+
+- Intro hiding: `Scene::play` records each object's first targeted animation via an internal `Animation::intro_targets` hook. If that first animation is `create`, `write`, or `fade_in`, the evaluated object has opacity zero before the animation's start time; objects with no intro animation remain visible. No `.opacity(0)` workaround is needed.
+- Redraw layering: evaluation first resolves tracker values, builds `always_redraw` output from them, then replays timeline animations on that state, so opacity/transform/create animations compose on top of redraw output.
+- Text layout cache: replaced the unbounded `HashMap` with a 32-entry LRU keyed by Typst source string; cache hits refresh recency and inserts evict the least recently used entry.
+- Scaling: added `Shape::scale(factor)` as a uniform affine scale about the origin, covering shapes and text.
+- Axes placement: `Axes` stores a world-space rectangle (`origin` and `size`) independent of data ranges. `Axes::place(center, size)` sets it (defaulting to the identity data-to-world mapping); `point`, `shape`, `plot`, and `area` use the mapping, and plots/areas are clipped to the axes rectangle. Numeric tick labels are exposed as `Axes::tick_labels() -> Vec<Shape<Text>>` under the `text` feature (callers add them explicitly, keeping `shape()` single-style).
+- CLI/spec cleanup: removed `--duration` from the CLI because MP4 length is determined by the timeline (or 1 s for a static scene); removed unimplemented GIF output from the design document.

@@ -104,3 +104,28 @@ fn moving_camera_animates_center_and_zoom() -> Result<()> {
     assert!((final_camera.frame_height - 10.0).abs() < 1e-5);
     Ok(())
 }
+
+#[test]
+fn placed_axes_map_and_clip_plots_and_areas() {
+    let axes = Axes::new((-4.0, 4.0), (0.0, 6.0)).place(Vec2::new(2.0, 1.0), Vec2::new(8.0, 4.0));
+    assert!((axes.point(-4.0, 0.0) - Vec2::new(-2.0, -1.0)).length() < 1e-5);
+    assert!((axes.point(0.0, 3.0) - Vec2::new(2.0, 1.0)).length() < 1e-5);
+    assert!((axes.point(4.0, 6.0) - Vec2::new(6.0, 3.0)).length() < 1e-5);
+
+    let mut scene = Scene::new(Config::new(320, 180));
+    let line_id = scene.add(axes.plot(|_| 3.0, (-10.0, 10.0)));
+    let area_id = scene.add(axes.area(|_| 100.0, (-10.0, 10.0)));
+    let state = scene.evaluate(0.0);
+
+    let line = state.bounds(line_id).expect("clipped plot bounds");
+    assert!((line.min.x + 2.0).abs() < 0.02);
+    assert!((line.max.x - 6.0).abs() < 0.02);
+    assert!((line.min.y - 1.0).abs() < 0.02);
+    assert!((line.max.y - 1.0).abs() < 0.02);
+
+    let area = state.bounds(area_id).expect("clipped area bounds");
+    assert!((area.min.x + 2.0).abs() < 0.02);
+    assert!((area.max.x - 6.0).abs() < 0.02);
+    assert!((area.min.y + 1.0).abs() < 0.02);
+    assert!((area.max.y - 3.0).abs() < 0.02);
+}

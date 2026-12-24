@@ -15,6 +15,7 @@ pub use transform::{
     transform_matching_tex,
 };
 
+use crate::object::AnyId;
 use crate::scene::SceneState;
 
 /// An animation that maps a scene's starting state and progress to a new state.
@@ -47,6 +48,11 @@ pub trait Animation: Send + Sync {
     {
         Box::new(self)
     }
+    /// Internal: reports targeted objects, start offset and whether it is an intro reveal.
+    #[doc(hidden)]
+    fn intro_targets(&self) -> Vec<(AnyId, f32, bool)> {
+        Vec::new()
+    }
 }
 
 impl Animation for Box<dyn Animation> {
@@ -56,6 +62,10 @@ impl Animation for Box<dyn Animation> {
 
     fn apply(&self, state: &mut SceneState, progress: f32) {
         (**self).apply(state, progress);
+    }
+
+    fn intro_targets(&self) -> Vec<(AnyId, f32, bool)> {
+        (**self).intro_targets()
     }
 }
 
@@ -84,6 +94,10 @@ impl<A: Animation> Animation for Timed<A> {
     fn apply(&self, state: &mut SceneState, progress: f32) {
         self.animation.apply(state, progress.clamp(0.0, 1.0));
     }
+
+    fn intro_targets(&self) -> Vec<(AnyId, f32, bool)> {
+        self.animation.intro_targets()
+    }
 }
 
 /// An animation with an easing function applied to its progress.
@@ -100,5 +114,9 @@ impl<A: Animation> Animation for Eased<A> {
     fn apply(&self, state: &mut SceneState, progress: f32) {
         let eased = (self.easing)(progress.clamp(0.0, 1.0));
         self.animation.apply(state, eased);
+    }
+
+    fn intro_targets(&self) -> Vec<(AnyId, f32, bool)> {
+        self.animation.intro_targets()
     }
 }

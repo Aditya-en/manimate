@@ -311,6 +311,14 @@ impl<T> Shape<T> {
         self
     }
 
+    /// Uniformly scales the shape by `factor` about the origin.
+    pub fn scale(mut self, factor: f32) -> Self {
+        if factor.is_finite() {
+            self.transform = Affine2::from_scale(glam::Vec2::splat(factor)) * self.transform;
+        }
+        self
+    }
+
     /// Places this shape next to `target` in `direction` with a default gap.
     pub fn next_to(mut self, target: impl Into<AnyId>, direction: glam::Vec2) -> Self {
         self.layout = Some(PendingLayout::NextTo {

@@ -381,3 +381,85 @@ fn groups_arrange_children_and_preserve_center() {
     assert_vec_close(new_center, old_center, 1e-4);
     assert_close(state.bounds(group).unwrap().width(), 5.0, 1e-4);
 }
+
+#[test]
+fn intro_animations_hide_objects_until_they_start() {
+    let mut scene = Scene::new(Config::new(100, 100));
+    let created = scene.add(circle(1.0).fill(BLUE));
+    let written = scene.add(square(1.0).fill(RED));
+    let faded = scene.add(circle(0.5).fill(GREEN));
+    let visible = scene.add(square(0.5).fill(YELLOW));
+    let _ = visible;
+
+    scene.wait(2.0);
+    scene.play(create(created));
+    scene.wait(1.0);
+    scene.play(write(written));
+    scene.wait(1.0);
+    scene.play(fade_in(faded));
+
+    let before = scene.evaluate(1.0);
+    assert_close(before.object(created).unwrap().style.opacity, 0.0, 1e-6);
+    assert_close(before.object(written).unwrap().style.opacity, 0.0, 1e-6);
+    assert_close(before.object(faded).unwrap().style.opacity, 0.0, 1e-6);
+    assert_close(before.object(visible).unwrap().style.opacity, 1.0, 1e-6);
+
+    let during_create = scene.evaluate(2.5);
+    assert_close(
+        during_create.object(created).unwrap().style.opacity,
+        1.0,
+        1e-6,
+    );
+    assert!(element_count(&during_create.object(created).unwrap().geometry) > 0);
+    assert_close(
+        during_create.object(written).unwrap().style.opacity,
+        0.0,
+        1e-6,
+    );
+
+    let during_fade = scene.evaluate(6.5);
+    assert_close(during_fade.object(faded).unwrap().style.opacity, 0.5, 1e-6);
+    let after_fade = scene.evaluate(7.0);
+    assert_close(after_fade.object(faded).unwrap().style.opacity, 1.0, 1e-6);
+}
+
+#[test]
+fn timeline_animations_apply_on_top_of_redraw_output() {
+    let mut scene = Scene::new(Config::new(100, 100));
+    let dot = scene.add(always_redraw(move |_| square(1.0).fill(BLUE)));
+    scene.play(
+        all([
+            fade_in(dot).boxed(),
+            rotate(dot, FRAC_PI_2).about(Vec2::ZERO).boxed(),
+        ])
+        .secs(2.0),
+    );
+
+    let state = scene.evaluate(1.0);
+    let object = state.object(dot).unwrap();
+    assert_close(object.style.opacity, 0.5, 1e-6);
+    assert_vec_close(
+        object.transform.transform_point2(Vec2::ZERO),
+        Vec2::ZERO,
+        1e-5,
+    );
+    assert_vec_close(
+        object.transform.transform_point2(Vec2::new(1.0, 0.0)),
+        Vec2::new(0.5_f32.sqrt(), 0.5_f32.sqrt()),
+        1e-5,
+    );
+}
+
+#[test]
+fn scale_uniformly_resizes_shapes() {
+    let mut scene = Scene::new(Config::new(100, 100));
+    let id = scene.add(
+        square(2.0)
+            .fill(BLUE)
+            .scale(1.5)
+            .translate(Vec2::new(1.0, 2.0)),
+    );
+    let bounds = scene.evaluate(0.0).bounds(id).unwrap();
+    assert_vec_close(bounds.min, Vec2::new(-0.5, 0.5), 1e-5);
+    assert_vec_close(bounds.max, Vec2::new(2.5, 3.5), 1e-5);
+}

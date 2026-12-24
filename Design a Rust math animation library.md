@@ -10,7 +10,7 @@ This is the spec for a coding agent. Build one phase at a time, in order. A phas
 
 A Rust library for programmatic math animations, covering the parts of Manim people use most, with fast rendering and a small dependency tree.
 
-**In scope:** 2D shapes, text and math typesetting, transforms and morphing, animation composition, value trackers and redraw closures, axes and graphs, basic 3D, video/GIF/PNG output, live preview.
+**In scope:** 2D shapes, text and math typesetting, transforms and morphing, animation composition, value trackers and redraw closures, axes and graphs, basic 3D, video/PNG output, live preview.
 
 **Out of scope for v1:** Python bindings or Manim script compatibility, LaTeX, audio, interactive widgets, a plugin system, a web build, dt-based simulation updaters.
 

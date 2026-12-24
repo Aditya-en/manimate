@@ -89,6 +89,10 @@ impl Animation for Transform {
         object.transform = lerp_affine(start_transform, self.target.transform, progress);
         object.glyphs.clear();
     }
+
+    fn intro_targets(&self) -> Vec<(AnyId, f32, bool)> {
+        vec![(self.id, 0.0, false)]
+    }
 }
 
 fn glyph_signature(path: &BezPath) -> Vec<f32> {
@@ -278,6 +282,10 @@ impl Animation for TransformMatchingTex {
         object.style = lerp_style(start_style, self.target.style, progress);
         object.transform = lerp_affine(start_transform, self.target.transform, progress);
     }
+
+    fn intro_targets(&self) -> Vec<(AnyId, f32, bool)> {
+        vec![(self.id, 0.0, false)]
+    }
 }
 
 /// Rotates an object around a pivot point.
@@ -327,6 +335,10 @@ impl Animation for Rotate {
             * Affine2::from_translation(-pivot);
         object.transform = rotation * object.transform;
     }
+
+    fn intro_targets(&self) -> Vec<(AnyId, f32, bool)> {
+        vec![(self.id, 0.0, false)]
+    }
 }
 
 /// Briefly scales an object up and back down to indicate it.
@@ -372,5 +384,9 @@ impl Animation for Indicate {
             * Affine2::from_scale(Vec2::splat(factor))
             * Affine2::from_translation(-pivot);
         object.transform = scaling * object.transform;
+    }
+
+    fn intro_targets(&self) -> Vec<(AnyId, f32, bool)> {
+        vec![(self.id, 0.0, false)]
     }
 }

@@ -21,6 +21,23 @@ impl Animation for All {
             .fold(0.0, f32::max)
     }
 
+    fn intro_targets(&self) -> Vec<(crate::object::AnyId, f32, bool)> {
+        let total = self.duration();
+        let mut events = Vec::new();
+        for animation in &self.animations {
+            let duration = animation.duration().max(0.0);
+            for (id, start, intro) in animation.intro_targets() {
+                let mapped = if duration <= 0.0 || total <= 0.0 {
+                    0.0
+                } else {
+                    (start * duration / total).clamp(0.0, 1.0)
+                };
+                events.push((id, mapped, intro));
+            }
+        }
+        events
+    }
+
     fn apply(&self, state: &mut SceneState, progress: f32) {
         let progress = progress.clamp(0.0, 1.0);
         let total = self.duration();
@@ -56,6 +73,25 @@ impl Animation for Seq {
             .iter()
             .map(|animation| animation.duration().max(0.0))
             .sum()
+    }
+
+    fn intro_targets(&self) -> Vec<(crate::object::AnyId, f32, bool)> {
+        let total = self.duration();
+        let mut offset = 0.0;
+        let mut events = Vec::new();
+        for animation in &self.animations {
+            let duration = animation.duration().max(0.0);
+            for (id, start, intro) in animation.intro_targets() {
+                let mapped = if total <= 0.0 {
+                    0.0
+                } else {
+                    ((offset + start * duration) / total).clamp(0.0, 1.0)
+                };
+                events.push((id, mapped, intro));
+            }
+            offset += duration;
+        }
+        events
     }
 
     fn apply(&self, state: &mut SceneState, progress: f32) {
@@ -105,6 +141,24 @@ impl Animation for Stagger {
             .enumerate()
             .map(|(index, animation)| index as f32 * self.delay + animation.duration().max(0.0))
             .fold(0.0, f32::max)
+    }
+
+    fn intro_targets(&self) -> Vec<(crate::object::AnyId, f32, bool)> {
+        let total = self.duration();
+        let mut events = Vec::new();
+        for (index, animation) in self.animations.iter().enumerate() {
+            let duration = animation.duration().max(0.0);
+            let offset = index as f32 * self.delay;
+            for (id, start, intro) in animation.intro_targets() {
+                let mapped = if total <= 0.0 {
+                    0.0
+                } else {
+                    ((offset + start * duration) / total).clamp(0.0, 1.0)
+                };
+                events.push((id, mapped, intro));
+            }
+        }
+        events
     }
 
     fn apply(&self, state: &mut SceneState, progress: f32) {
